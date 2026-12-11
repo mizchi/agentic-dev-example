@@ -90,4 +90,6 @@ Node.js 24 with npm. `npm run check:fast` runs syntax lint and unit tests.
 `sh experiments/install_outbox.sh PATH` and put it on `PATH` as `outbox` or set
 `OUTBOX_BIN` to its installed path.
 
-The [README](README.md#shared-outbox) shows the event commands and hook setup.
+The [outbox example](docs/with_outbox.md) shows the event commands and hook
+setup. The [manual example](docs/without_outbox.md) shows the same branch flow
+using Git, GitHub Actions, and a separate team channel.
