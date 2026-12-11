@@ -10,7 +10,7 @@ Git と GitHub Actions で `dev → candidate → main` を回す例です。担
 ## Publish a worker change
 
 In a clean worker checkout, configure [commit signing and the trusted
-fingerprint](../README.md#signed-task-history--タスク単位の署名付き履歴).
+fingerprint](../README.md#signed-task-history).
 Install Gitleaks. Start from the latest `dev` and record its SHA.
 
 ```sh
