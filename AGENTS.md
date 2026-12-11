@@ -2,8 +2,8 @@
 
 | Ref | Writer | Checks |
 | --- | --- | --- |
-| `dev` | Workers push their own small commits directly. | Syntax lint and unit tests. |
-| `main` | One orchestrator selects and promotes a batch. | Full CI on the candidate SHA before promotion and again on the published ref. |
+| `dev` | Workers push their own small commits directly. | Optional fast CI on request or when the hourly check sees a new SHA. |
+| `main` | One human or AI orchestrator selects and promotes a batch. | Full CI on the candidate SHA before promotion and again on the published ref. |
 | `release/vX.Y.Z` | The orchestrator cuts a release branch from a verified `main` SHA. | Full CI on the release branch. |
 
 ## Workers
@@ -21,11 +21,19 @@
 - Enable the sample pre-commit hook for agent commits. It reports overlap
   with known active scopes and staged files outside your declaration. Review
   the warning and coordinate with the named worker before pushing overlap.
+- Set `AGENT_TASK` before committing. The commit hook adds `Agent-Id` and
+  `Task-Id`. Sign each commit with the worker's configured key, including
+  commits recreated by rebase. The pre-push hook checks newly published `dev`
+  commits against that worker's configured signing fingerprint.
+- Make one anchor commit with a unique subject per task in a batch. Use
+  `git commit -S --fixup=<anchor>` for later commits in the same task. If the
+  last anchor already reached `main`, start another anchor in the next batch.
 - Commit each verified increment. At each commit boundary, fetch `dev` and
   rebase your unpublished commits when its HEAD has advanced. Repeat before
-  pushing if another worker landed changes. Rerun `npm run check:fast` after
-  rebasing and send the published SHA, tests, and integration risks to the
-  orchestrator.
+  pushing if another worker landed changes. Run the local checks that cover
+  your changes after rebasing and send the published SHA, results, and
+  integration risks to the orchestrator. Use `gh workflow run fast.yml --ref
+  dev` when a GitHub fast check would help. A green dev workflow is optional.
 - Append to `dev` with an explicit lease on the SHA you based the change on. Check ancestry first:
 
   ```sh
@@ -43,9 +51,12 @@
 - Group new `dev` heads into batches. A push notification, a poll, or a worker
   reporting its pushed SHA can wake the orchestrator. Keep one promotion in flight.
 - When a batch closes, record the observed `dev` and `main` SHAs and the worker assignments. Use a separate checkout to inspect the batch while workers continue writing to `dev`.
-- Use `agent_batch.mjs stage BATCH` to pin the candidate and `status BATCH`
-  to inspect its exact Full CI run. Choose a fresh batch name for a new
-  candidate. Run `promote BATCH` when the reviewed candidate is ready.
+- Use `agent_batch.mjs stage-squash BATCH` for signed worker commits. It signs
+  the task commits with the orchestrator key, checks the resulting tree against
+  the pinned `dev` SHA, and records the `Dev-Through` checkpoint. `stage BATCH`
+  provides the original direct path for prototype history and maintenance.
+  Use `status BATCH` to inspect Full CI on the candidate SHA and `promote BATCH`
+  when the reviewed candidate is ready. Use a new batch name for a new candidate.
 - Push the chosen SHA to `candidate/<batch>` to run `Full CI`. Inspect the exact SHA, branch and workflow result. On failure, assign a scoped fix and a regression test. Publish the fix to `dev` through the worker protocol, then select and verify a fresh candidate.
 - When a candidate fails a check the worker has not addressed, or the batch
   diverges from its intended behavior, publish `repair_requested`. Name the

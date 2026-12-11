@@ -1,0 +1,2 @@
+#!/bin/sh
+exec node experiments/agent_commit_hook.mjs commit-msg "$@"

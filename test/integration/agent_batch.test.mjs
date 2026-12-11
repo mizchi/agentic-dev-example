@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 const client = fileURLToPath(new URL('../../experiments/agent_batch.mjs', import.meta.url));
 
-test('pins a dev candidate and promotes its exact SHA only after full CI', t => {
+function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'agent-batch-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const outbox = join(root, 'outbox');
@@ -29,8 +29,9 @@ if (args[0] === 'repo' && args[1] === 'view') {
 } else {
   assert.deepEqual(args.slice(0, 2), ['run', 'list']);
   assert.equal(value('--repo'), 'github.com/test/repo');
-  assert.equal(value('--event'), 'push');
-  const response = JSON.parse(readFileSync(process.env.TEST_WORKFLOW_RESPONSES, 'utf8'))[value('--workflow')];
+  const workflow = value('--workflow');
+  assert.equal(value('--event'), workflow === 'fast.yml' ? 'workflow_dispatch' : 'push');
+  const response = JSON.parse(readFileSync(process.env.TEST_WORKFLOW_RESPONSES, 'utf8'))[workflow];
   if (response) {
     assert.equal(value('--branch'), response.headBranch);
     assert.equal(value('--commit'), response.headSha);
@@ -60,6 +61,11 @@ if (args[0] === 'repo' && args[1] === 'view') {
   git('config', 'user.email', 'batch@example.test');
   const before = commit('initial');
   git('push', '-q', 'origin', 'HEAD:main', 'HEAD:dev');
+  return { root, outbox, env, git, batch, responses, ref, commit, before };
+}
+
+test('pins a dev candidate and promotes its exact SHA only after full CI', t => {
+  const { git, batch, responses, ref, commit, before, outbox } = fixture(t);
   const candidate = commit('first dev change');
   git('push', '-q', 'origin', 'HEAD:dev');
   const pinned = batch('stage');
@@ -105,4 +111,104 @@ if (args[0] === 'repo' && args[1] === 'view') {
   }));
   assert.match(batch('promote', 1, 'next_batch'), /Main moved/);
   assert.notEqual(ref('main'), later);
+});
+
+test('checks signed worker pushes and squashes two consecutive dev batches', t => {
+  const { root, outbox, env, git, batch, responses, ref, before } = fixture(t);
+  for (const directory of ['.githooks', 'experiments']) {
+    cpSync(fileURLToPath(new URL('../../' + directory, import.meta.url)),
+      join(root, directory), { recursive: true });
+  }
+  git('config', 'core.hooksPath', '.githooks');
+  git('config', 'rebase.updateRefs', 'true');
+  git('config', 'gpg.format', 'ssh');
+  const signers = [];
+  for (const actor of ['worker_a', 'worker_b', 'main']) {
+    const key = join(root, actor);
+    execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', key]);
+    const publicKey = readFileSync(key + '.pub', 'utf8');
+    signers.push(actor + '@example.test ' + publicKey.trimEnd());
+    const fingerprint = execFileSync('ssh-keygen', ['-lf', key + '.pub'], { encoding: 'utf8' }).split(' ')[1];
+    git('config', 'agent-signers.' + actor + '.fingerprint', fingerprint);
+  }
+  writeFileSync(join(root, 'allowed_signers'), signers.join('\n') + '\n');
+  git('config', 'gpg.ssh.allowedSignersFile', join(root, 'allowed_signers'));
+  git('config', 'user.signingKey', join(root, 'main'));
+
+  function worker(actor, task, args, expected = 0, signer = actor) {
+    const result = spawnSync('git', ['-c', 'user.signingKey=' + join(root, signer), ...args], {
+      cwd: root, encoding: 'utf8', env: { ...env, AGENT_ID: actor, AGENT_TASK: task },
+    });
+    assert.equal(result.status, expected, result.stderr);
+    return result.stderr;
+  }
+
+  assert.match(worker('worker_a', '', ['commit', '--allow-empty', '-qm', 'missing task'], 1), /AGENT_TASK/);
+  assert.match(worker('worker_a', 'flags',
+    ['commit', '--allow-empty', '-qm', 'wrong owner', '--trailer', 'Agent-Id: worker_b'], 1), /must match/);
+  worker('worker_a', 'flags', ['commit', '--allow-empty', '--no-gpg-sign', '-qm', 'unsigned']);
+  assert.match(worker('worker_a', 'flags', ['push', 'origin', 'HEAD:dev'], 1), /Invalid signature/);
+  assert.equal(ref('dev'), before);
+  git('switch', '-q', '--detach', before);
+  worker('worker_a', 'flags', ['commit', '--allow-empty', '-qS', '-m', 'wrong key'], 0, 'worker_b');
+  assert.match(worker('worker_a', 'flags', ['push', 'origin', 'HEAD:dev'], 1), /wrong signing key/);
+  assert.equal(ref('dev'), before);
+  git('switch', '-q', '--detach', before);
+
+  function edit(actor, task, file, contents, ...message) {
+    writeFileSync(join(root, file), contents);
+    git('add', file);
+    worker(actor, task, ['commit', '-qS', ...message]);
+    worker(actor, task, ['push', 'origin', 'HEAD:dev']);
+    return git('rev-parse', 'HEAD');
+  }
+
+  const anchor = edit('worker_a', 'flags', 'a.txt', 'A1\n', '-m', 'add flags');
+  assert.match(git('show', '-s', '--format=%B', anchor), /Agent-Id: worker_a\nTask-Id: flags/);
+  edit('worker_b', 'format', 'b.txt', 'B1\n', '-m', 'add format');
+  const dev = edit('worker_a', 'flags', 'a.txt', 'A1\nA2\n', '--fixup=' + anchor);
+  git('branch', 'dev_snapshot', dev);
+
+  function certify(batchName, candidate, source) {
+    const createdAt = new Date(Date.now() - 1_000).toISOString();
+    writeFileSync(responses, JSON.stringify({
+      'full.yml': { headBranch: 'candidate/' + batchName, headSha: candidate,
+        status: 'completed', conclusion: 'success', url: 'https://example.test/squash', createdAt },
+      'fast.yml': { headBranch: 'dev', headSha: source, createdAt },
+    }));
+  }
+
+  const first = batch('stage-squash', 0, 'signed_first');
+  assert.equal(first.dev_before, before);
+  assert.equal(first.dev_through, dev);
+  assert.notEqual(first.candidate, dev);
+  assert.equal(git('rev-parse', 'dev_snapshot'), dev);
+  assert.equal(git('rev-list', '--count', before + '..' + first.candidate), '2');
+  assert.equal(git('rev-parse', first.candidate + '^{tree}'), git('rev-parse', dev + '^{tree}'));
+  assert.equal(git('log', '--format=%G? %GS', before + '..' + first.candidate),
+    'G main@example.test\nG main@example.test');
+  certify('signed_first', first.candidate, dev);
+  assert.equal(batch('promote', 0, 'signed_first').dev_through, dev);
+  assert.equal(ref('main'), first.candidate);
+  assert.equal(ref('dev'), dev);
+
+  const nextDev = edit('worker_a', 'follow_up', 'a.txt', 'A1\nA2\nA3\n', '-m', 'extend flags');
+  const next = batch('stage-squash', 0, 'signed_next');
+  assert.equal(next.before, first.candidate);
+  assert.equal(next.dev_before, dev);
+  assert.equal(next.dev_through, nextDev);
+  assert.equal(git('rev-list', '--count', first.candidate + '..' + next.candidate), '1');
+  certify('signed_next', next.candidate, nextDev);
+  assert.equal(batch('promote', 0, 'signed_next').through, next.candidate);
+  assert.equal(ref('main'), next.candidate);
+  assert.equal(ref('dev'), nextDev);
+  assert.equal(readFileSync(join(outbox, 'main.jsonl'), 'utf8').trimEnd().split('\n').length, 2);
+
+  const order = edit('worker_a', 'order', 'order.txt', 'A\n', '-m', 'start ordered changes');
+  edit('worker_b', 'replace_order', 'order.txt', 'B\n', '-m', 'replace ordered changes');
+  const dependent = edit('worker_a', 'order', 'order.txt', 'C\n', '--fixup=' + order);
+  assert.match(batch('stage-squash', 1, 'order_conflict'), /could not apply|CONFLICT/i);
+  assert.equal(ref('candidate/order_conflict'), '');
+  assert.equal(ref('main'), next.candidate);
+  assert.equal(ref('dev'), dependent);
 });

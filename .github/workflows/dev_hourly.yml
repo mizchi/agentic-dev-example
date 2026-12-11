@@ -1,0 +1,31 @@
+name: Schedule dev checks
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+permissions:
+  actions: write
+  contents: read
+concurrency:
+  group: dev-check-scheduler
+  cancel-in-progress: false
+jobs:
+  dispatch:
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    steps:
+      - name: Dispatch fast checks for a new dev SHA
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/dev" --jq .object.sha)
+          previous=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow fast.yml \
+            --branch dev --commit "$sha" --event workflow_dispatch --limit 1 \
+            --json databaseId --jq '.[0].databaseId // empty')
+          if [[ -n "$previous" ]]; then
+            printf 'Fast CI was already requested for %s in run %s.\n' "$sha" "$previous"
+          else
+            gh workflow run fast.yml --repo "$GITHUB_REPOSITORY" --ref dev
+            printf 'Requested Fast CI for dev after observing %s.\n' "$sha"
+          fi

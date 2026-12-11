@@ -1,10 +1,10 @@
 # Agentic development example
 
-An agent team writes directly to `dev`. The main session batches those changes,
-checks a fixed candidate SHA in GitHub Actions, and promotes it to `main`. A
-release branch records a verified `main` commit.
+An agent team writes directly to `dev`. A human or AI orchestrator batches
+those changes, checks a fixed candidate SHA in GitHub Actions, and promotes it
+to `main`. A release branch records a verified `main` commit.
 
-複数のエージェントが `dev` に直 push します。親セッションが変更をまとめ、
+複数のエージェントが `dev` に直 push します。人間または AI の親が変更をまとめ、
 候補の SHA を GitHub Actions で検証してから `main` に昇格させます。
 リリースブランチは検証済みの `main` の SHA から切ります。
 
@@ -22,8 +22,8 @@ preserves the direct-push, promotion, and shared-outbox demo.
 flowchart TD
   W["Workers / 子エージェント"]
   O["Shared JSONL outbox / 共有通知"]
-  H["Pre-commit checks staged paths / ステージ済みパスを照合"]
-  D["dev · Fast CI / 簡易 CI"]
+  H["Git hooks / 担当範囲・署名のフック"]
+  D["dev · Optional fast CI / 任意の簡易 CI"]
   P["Orchestrator / 親セッション"]
   C["Candidate · Full CI / 候補の完全 CI"]
   M["main"]
@@ -87,6 +87,7 @@ outbox は clone の外に一つ作り、同じ絶対パスを全エージェン
 ```sh
 export AGENT_OUTBOX=$(mktemp -d)
 export AGENT_ID=formatter
+export AGENT_TASK=uppercase_greeting
 git config --local core.hooksPath .githooks
 node experiments/agent_events.mjs declare src/format.mjs test/unit/format.test.mjs
 ```
@@ -139,6 +140,52 @@ AGENT_ID=main node experiments/agent_events.mjs repair \
   https://github.com/mizchi/agentic-dev-example/actions/runs/48746856563
 ```
 
+## Signed task history / タスク単位の署名付き履歴
+
+Workers push straight to `dev`. The commit hook fills in `Agent-Id` and
+`Task-Id` from the environment. The pre-push hook checks that the new commits
+carry a valid signature from that worker's trusted fingerprint. Configure
+Git commit signing in each checkout and configure the trusted worker and
+orchestrator fingerprints where you verify them.
+
+エージェントは `dev` に直 push します。コミットフックが環境変数から
+`Agent-Id` と `Task-Id` を補い、push 前のフックが担当者の署名を照合します。
+作業用チェックアウトで Git の署名を設定し、検証側には各担当者と親の
+信頼する指紋を設定します。
+
+```sh
+git config --local agent-signers.formatter.fingerprint "$formatter_fingerprint"
+git config --local commit.gpgSign true
+git commit -S -m 'feat: support uppercase greetings'
+anchor=$(git rev-parse HEAD)
+# Stage a follow-up for the same task first.
+git commit -S --fixup="$anchor"
+```
+
+For SSH signing, set `gpg.format=ssh`, `user.signingKey`, and
+`gpg.ssh.allowedSignersFile` in the relevant checkouts. Configure
+`agent-signers.main.fingerprint` for the orchestrator. The signed promotion
+path uses `stage-squash` with one uniquely titled anchor per task in a batch.
+
+SSH 署名を使う場合は、各チェックアウトに `gpg.format=ssh`、
+`user.signingKey`、`gpg.ssh.allowedSignersFile` を設定します。親の鍵は
+`agent-signers.main.fingerprint` で照合します。署名付きの昇格は
+`stage-squash` を使い、各タスクに固有の件名の起点コミットを1つ用意します。
+
+## Optional dev checks / 任意の dev 検査
+
+Workers can request Fast CI explicitly. The scheduler checks `dev` every hour
+and dispatches Fast CI when the current SHA has no matching dispatch run yet.
+Full CI on the candidate remains the promotion gate.
+
+エージェントは必要なときに簡易 CI を起動できます。毎時のジョブは現在の
+`dev` SHA に対応する実行がまだない場合だけ起動します。昇格の条件は候補の
+完全 CI です。
+
+```sh
+gh workflow run fast.yml --ref dev
+```
+
 ## Promote a batch / バッチの昇格
 
 With GitHub CLI authenticated, the main session can pin the current `dev` SHA,
@@ -151,17 +198,22 @@ GitHub CLI にログインした親セッションは、`dev` の SHA を候補�
 
 ```sh
 export AGENT_ID=main
-node experiments/agent_batch.mjs stage batch_001
+node experiments/agent_batch.mjs stage-squash batch_001
 node experiments/agent_batch.mjs status batch_001
 node experiments/agent_batch.mjs promote batch_001
 ```
 
-`promote` verifies the exact Full CI run and the observed `main` ref before
-pushing. The `main_merged` event includes `batch_to_main_ms` from candidate
+`stage-squash` signs the new task commits, verifies that their tree matches the
+pinned `dev` tree, and records `Dev-Through` for the next batch. Use `stage`
+for the original prototype history. `promote` verifies the exact Full CI run
+and the observed `main` ref before pushing. The `main_merged` event includes `batch_to_main_ms` from candidate
 selection to remote confirmation. When the matching Fast CI run is available,
 `dev_run_to_main_ms` starts at that run's creation time on GitHub.
 
-`promote` は候補と同じ SHA の完全 CI と `main` の更新前の SHA を確認します。
+`stage-squash` はタスク単位で親が署名し直し、固定した `dev` とファイル内容が
+一致することを確認して `Dev-Through` を次回用に記録します。元のプロトタイプ
+の履歴をそのまま昇格する場合は `stage` が使えます。`promote` は候補と同じ
+SHA の完全 CI と `main` の更新前の SHA を確認します。
 `main_merged` に候補選択から昇格確認までの `batch_to_main_ms` が入ります。
 同じ SHA の Fast CI 実行があれば、GitHub がその実行を作成した時刻からの
 `dev_run_to_main_ms` も記録します。

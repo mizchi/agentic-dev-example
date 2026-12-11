@@ -20,7 +20,7 @@ function fixture(t) {
   mkdirSync(worktree);
 
   function options(actor) {
-    return { cwd: worktree, env: { ...process.env, AGENT_OUTBOX: outbox, AGENT_ID: actor } };
+    return { cwd: worktree, env: { ...process.env, AGENT_OUTBOX: outbox, AGENT_ID: actor, AGENT_TASK: 'scope_check' } };
   }
 
   function run(command, args, actor) {
