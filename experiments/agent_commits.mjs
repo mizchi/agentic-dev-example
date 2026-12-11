@@ -1,7 +1,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { validActor } from '../lib/outbox/local.mjs';
 import { scanDevPush } from './dev_secrets.mjs';
-import { validActor } from './events.mjs';
 
 function git(args, options) {
   return execFileSync('git', args, { encoding: 'utf8', ...options }).trimEnd();

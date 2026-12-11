@@ -151,7 +151,7 @@ test('pins a dev candidate and promotes its exact SHA only after full CI', t => 
 
 test('checks signed worker pushes and squashes two consecutive dev batches', t => {
   const { root, outbox, env, git, batch, responses, ref, before } = fixture(t);
-  for (const directory of ['.githooks', 'experiments']) {
+  for (const directory of ['.githooks', 'experiments', 'lib/outbox']) {
     cpSync(fileURLToPath(new URL('../../' + directory, import.meta.url)),
       join(root, directory), { recursive: true });
   }
@@ -312,7 +312,7 @@ test('reports failing and unverified branch time and separately measures recover
 
 test('requires a Gitleaks pass on the outgoing dev range even without an agent identity', t => {
   const { root, env, git, ref, commit, before, scanned } = fixture(t);
-  for (const directory of ['.githooks', 'experiments']) {
+  for (const directory of ['.githooks', 'experiments', 'lib/outbox']) {
     cpSync(fileURLToPath(new URL('../../' + directory, import.meta.url)),
       join(root, directory), { recursive: true });
   }

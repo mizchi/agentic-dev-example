@@ -1,6 +1,6 @@
 #!/bin/sh
 
-if [ -z "${AGENT_OUTBOX:-}" ] && [ -z "${AGENT_ID:-}" ]; then
+if [ -z "${AGENT_OUTBOX:-}" ] && [ -z "${AGENT_OUTBOX_SSH:-}" ] && [ -z "${AGENT_ID:-}" ]; then
   exit 0
 fi
 

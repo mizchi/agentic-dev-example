@@ -7,12 +7,13 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { createInterface } from 'node:readline';
-import { publish, watchEvents } from './events.mjs';
+import { openLocalOutbox } from '../lib/outbox/local.mjs';
 
-const [outbox, mode, ...extra] = process.argv.slice(2);
-assert(outbox && !extra.length && (mode === undefined || mode === '--relay-only'),
+const [outboxPath, mode, ...extra] = process.argv.slice(2);
+assert(outboxPath && !extra.length && (mode === undefined || mode === '--relay-only'),
   'Usage: node experiments/agent_outbox.mjs OUTBOX_DIRECTORY [--relay-only]');
-const directory = await realpath(outbox);
+const directory = await realpath(outboxPath);
+const outbox = openLocalOutbox(directory);
 const git = promisify(execFile);
 const timeout = AbortSignal.timeout(120_000);
 const processes = [];
@@ -144,7 +145,7 @@ async function publishPromotion(before) {
     { signal: timeout });
   await git('git', ['merge-base', '--is-ancestor', before, through], { signal: timeout });
   await git('git', ['merge-base', '--is-ancestor', through, dev], { signal: timeout });
-  const event = publish(directory, 'main', {
+  const event = outbox.publish('main', {
     type: 'main_merged', ref: mainRef, source_ref: devRef, before, through,
   });
   console.log('PUBLISHED', JSON.stringify(event));
@@ -171,7 +172,7 @@ async function deliverEvents(notifications, agents, before) {
 
 const inbox = new EventEmitter();
 const notifications = on(inbox, 'notice', { signal: timeout });
-const watcher = watchEvents(directory, event => {
+const watcher = outbox.watch(event => {
   if (event.type !== 'scope_activity') inbox.emit('notice', event, Date.now());
 });
 watcher.on('error', error => inbox.emit('error', error));

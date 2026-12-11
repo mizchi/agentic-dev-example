@@ -97,12 +97,12 @@ node src/cli.mjs --upper --json Ada
 
 The CLI prints / CLI の出力は `{"greeting":"HELLO, ADA!"}` です。
 
-Create one outbox outside the clone. Pass its same absolute path to every agent
-process, and give each worker a distinct ID. The commit hook is opt-in and emits
-advisory warnings.
+Create one outbox outside the clone. Give each worker a distinct ID. On the
+outbox host, give every agent process the same absolute path. The commit hook
+is opt-in and emits advisory warnings.
 
-outbox は clone の外に一つ作り、同じ絶対パスを全エージェントに渡します。
-`AGENT_ID` は担当ごとに変えます。コミットフックは有効化した clone で警告を出します。
+outbox は clone の外に一つ作ります。同じホスト上のエージェントには同じ絶対パスを
+渡し、`AGENT_ID` は担当ごとに変えます。コミットフックは有効化した clone で警告を出します。
 
 ```sh
 export AGENT_OUTBOX=$(mktemp -d)
@@ -159,6 +159,47 @@ AGENT_ID=main node experiments/agent_events.mjs repair \
   formatter "$candidate_sha" 'Keep the JSON key lowercase when both flags are used.' \
   https://github.com/mizchi/agentic-dev-example/actions/runs/48746856563
 ```
+
+### Remote workers / リモート worker
+
+Keep the JSONL journals on the orchestrator host. A worker on another machine,
+such as an exe.dev VM, uses the same CLI and hooks through SSH. Register a
+dedicated worker public key in the outbox host's `authorized_keys` with a forced
+command. Use the absolute Node.js binary, server checkout and outbox paths.
+The server checkout and authorization settings are managed by the orchestrator.
+
+JSONL はオーケストレーターのホストに置きます。exe.dev など別のマシンの worker も
+SSH 経由で同じ CLI とフックを使えます。outbox ホストの `authorized_keys` に
+worker 専用の公開鍵と強制コマンドを設定します。Node.js、サーバーの checkout、outbox は
+絶対パスで指定し、checkout と認可設定はオーケストレーターが管理します。
+
+```text
+restrict,command="/usr/bin/node /srv/workflow/lib/outbox/serve.mjs /srv/outbox exe-worker-1 scope_declared scope_activity scope_released" ssh-ed25519 WORKER_PUBLIC_KEY
+```
+
+On the worker, configure an SSH alias such as `team-outbox` with the outbox
+host, login account and dedicated private key (`IdentityFile` and
+`IdentitiesOnly yes`). Verify the host key before starting the worker.
+
+worker 側の SSH 設定では、例えば `team-outbox` にホスト、ログインユーザー、
+専用鍵（`IdentityFile` と `IdentitiesOnly yes`）を指定します。起動前にホスト鍵を確認します。
+
+```sh
+export AGENT_OUTBOX_SSH=team-outbox
+export AGENT_ID=exe-worker-1
+node experiments/agent_events.mjs declare src/
+node experiments/agent_events.mjs watch --worktree
+```
+
+The key selects the writer and the event types it may publish. The outbox
+host stamps each event and evaluates the time used by scope expiry. Restarting
+a subscription replays the journal, so consumers that resume should keep track
+of event IDs. See the [reusable outbox API](lib/outbox/README.md).
+
+書き込み元と発行可能なイベント種別は公開鍵の設定で決まります。イベントの時刻と
+範囲の期限判定には outbox ホストの時計を使います。購読を再起動すると履歴が再送
+されるため、処理を再開する側はイベント ID を記録して重複を判別できます。
+[汎用 outbox の API](lib/outbox/README.md)も参照してください。
 
 ## Signed task history / タスク単位の署名付き履歴
 

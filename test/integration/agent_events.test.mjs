@@ -9,18 +9,36 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
 const client = fileURLToPath(new URL('../../experiments/agent_events.mjs', import.meta.url));
+const server = fileURLToPath(new URL('../../lib/outbox/serve.mjs', import.meta.url));
 const hooks = fileURLToPath(new URL('../../.githooks', import.meta.url));
 
-function fixture(t) {
+function fixture(t, remote = false) {
   const root = mkdtempSync(join(tmpdir(), 'agent-events-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const outbox = join(root, 'outbox');
   const worktree = join(root, 'repo');
   mkdirSync(outbox);
   mkdirSync(worktree);
+  if (remote) {
+    writeFileSync(join(root, 'ssh'), `#!/bin/sh
+exec "$OUTBOX_TEST_NODE" "$OUTBOX_TEST_SERVER" "$OUTBOX_TEST_DIRECTORY" formatter scope_declared scope_activity scope_released
+`, { mode: 0o700 });
+  }
 
   function options(actor) {
-    return { cwd: worktree, env: { ...process.env, AGENT_OUTBOX: outbox, AGENT_ID: actor, AGENT_TASK: 'scope_check' } };
+    const env = { ...process.env, AGENT_OUTBOX: outbox, AGENT_ID: actor, AGENT_TASK: 'scope_check' };
+    delete env.AGENT_OUTBOX_SSH;
+    if (remote && actor === 'formatter') {
+      delete env.AGENT_OUTBOX;
+      Object.assign(env, {
+        AGENT_OUTBOX_SSH: 'outbox.test',
+        OUTBOX_TEST_NODE: process.execPath,
+        OUTBOX_TEST_SERVER: server,
+        OUTBOX_TEST_DIRECTORY: outbox,
+        PATH: root + ':' + process.env.PATH,
+      });
+    }
+    return { cwd: worktree, env };
   }
 
   function run(command, args, actor) {
@@ -55,6 +73,8 @@ test('warns at commit time about staged peer paths and overlapping declarations'
   git(['config', 'core.hooksPath', hooks]);
   cpSync(fileURLToPath(new URL('../../experiments', import.meta.url)),
     join(worktree, 'experiments'), { recursive: true });
+  cpSync(fileURLToPath(new URL('../../lib/outbox', import.meta.url)),
+    join(worktree, 'lib/outbox'), { recursive: true });
 
   event('formatter', 'declare', 'src/', 'docs/');
   event('renderer', 'declare', 'src/peer file.mjs');
@@ -76,6 +96,59 @@ test('warns at commit time about staged peer paths and overlapping declarations'
   writeFileSync(join(worktree, 'src', 'peer file.mjs'), 'export const first = 2;\n');
   git(['add', 'src/peer file.mjs']);
   assert.equal(git(['commit', '-qm', 'test: a released scope']).stderr, '');
+});
+
+test('uses a remote outbox for replay, live notices, and staged overlap checks',
+  { timeout: 10_000 }, async t => {
+    const { outbox, event, git, worktree, subscriber } = fixture(t, true);
+    git(['init', '-q']);
+    writeFileSync(join(worktree, 'shared.mjs'), 'export const value = 1;\n');
+    git(['add', 'shared.mjs']);
+    event('peer', 'declare', 'shared.mjs');
+    event('formatter', 'declare', 'shared.mjs');
+
+    const nextNotice = subscriber('--worktree');
+    const declarations = [await nextNotice(), await nextNotice()];
+    assert.deepEqual(declarations.map(item => item.actor).sort(), ['formatter', 'peer']);
+
+    writeFileSync(join(worktree, 'shared.mjs'), 'export const value = 2;\n');
+    const journal = join(outbox, 'agent-formatter.jsonl');
+    while (!readFileSync(journal, 'utf8').includes('"source":"worktree"')) {
+      await delay(30, undefined, { signal: t.signal });
+    }
+    assert.match(event('formatter', 'check-commit').stderr, /peer claims staged paths/);
+
+    event('main', 'repair', 'formatter', 'a'.repeat(40), 'Run the regression');
+    assert.equal((await nextNotice()).type, 'repair_requested');
+    event('formatter', 'release');
+    assert.equal((await nextNotice()).type, 'scope_released');
+  });
+
+test('the outbox server binds the actor and permitted event types to the key configuration', t => {
+  const { outbox } = fixture(t);
+  function request(body) {
+    return spawnSync(process.execPath, [server, outbox, 'builder', 'build_finished'], {
+      input: JSON.stringify(body) + '\n', encoding: 'utf8',
+    });
+  }
+
+  for (const [actor, type] of [['main', 'build_finished'], ['builder', 'main_merged']]) {
+    const rejected = request({ op: 'publish', actor, details: { type } });
+    assert.equal(rejected.status, 1);
+    assert.match(rejected.stderr, /cannot publish this actor or event type/);
+  }
+  assert.deepEqual(JSON.parse(request({ op: 'snapshot' }).stdout).events, []);
+
+  const accepted = request({ op: 'publish', actor: 'builder', details: {
+    type: 'build_finished', actor: 'main', id: 'custom-id', published_at_ms: 0, result: 'passed',
+  } });
+  assert.equal(accepted.status, 0, accepted.stderr);
+  const entry = JSON.parse(accepted.stdout);
+  assert.equal(entry.actor, 'builder');
+  assert.equal(entry.result, 'passed');
+  assert.notEqual(entry.id, 'custom-id');
+  assert.ok(entry.published_at_ms > 0);
+  assert.deepEqual(JSON.parse(request({ op: 'snapshot' }).stdout).events, [entry]);
 });
 
 test('delivers a scope and a targeted repair request to both outbox subscribers',

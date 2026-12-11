@@ -9,7 +9,8 @@
 ## Workers
 
 - Work in a separate checkout from a recorded `dev` SHA. Give each active worker
-  a distinct `AGENT_ID` and share one absolute `AGENT_OUTBOX` across the team.
+  a distinct `AGENT_ID`. Use the same outbox through an absolute
+  `AGENT_OUTBOX` directory or an `AGENT_OUTBOX_SSH` alias for remote workers.
   Before editing, publish `scope_declared` with repository-relative files or
   directories. Subscribe to the outbox, update your declaration when the task
   moves, and publish `scope_released` when you finish.

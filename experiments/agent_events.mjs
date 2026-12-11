@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { watch } from 'node:fs';
-import { isAbsolute, sep } from 'node:path';
-import { publish, readEvents, validActor, watchEvents } from './events.mjs';
+import { sep } from 'node:path';
+import { openAgentOutbox, validActor } from './events.mjs';
 
 const defaultTimeout = 15 * 60_000;
 const durationUnits = { s: 1_000, m: 60_000, h: 3_600_000 };
@@ -14,6 +14,7 @@ function idleTimeout(value) {
 }
 
 function validScope(path) {
+  if (typeof path !== 'string') return false;
   const parts = path.replace(/\/$/, '').split('/');
   return !path.includes('\\') && parts.every(part => part && part !== '.' && part !== '..');
 }
@@ -22,18 +23,27 @@ function contains(scope, path) {
   return scope.endsWith('/') ? path.startsWith(scope) : scope === path;
 }
 
+function declaredPaths(event) {
+  const { paths } = event;
+  return Array.isArray(paths) && paths.length && paths.every(validScope) ? paths : undefined;
+}
+
 function activeScopes(outbox) {
   const claims = new Map();
-  for (const event of readEvents(outbox)) {
+  const { events, as_of_ms } = outbox.snapshot();
+  for (const event of events) {
     const claim = claims.get(event.actor);
     const timestamp = event.published_at_ms;
     switch (event.type) {
-      case 'scope_declared':
+      case 'scope_declared': {
+        const paths = declaredPaths(event);
+        const timeout = event.idle_timeout_ms ?? defaultTimeout;
+        if (!paths || !Number.isSafeInteger(timeout) || timeout <= 0) break;
         claims.set(event.actor, {
-          id: event.id, paths: event.paths, timeout: event.idle_timeout_ms ?? defaultTimeout,
-          lastActivity: timestamp,
+          id: event.id, paths, timeout, lastActivity: timestamp,
         });
         break;
+      }
       case 'scope_activity':
         if (claim && claim.id === event.declaration_id && timestamp >= claim.lastActivity &&
             timestamp - claim.lastActivity < claim.timeout) claim.lastActivity = timestamp;
@@ -43,15 +53,14 @@ function activeScopes(outbox) {
         break;
     }
   }
-  const now = Date.now();
   for (const [actor, claim] of claims) {
-    if (now - claim.lastActivity >= claim.timeout) claims.delete(actor);
+    if (as_of_ms - claim.lastActivity >= claim.timeout) claims.delete(actor);
   }
   return claims;
 }
 
 function recordActivity(outbox, actor, claim, source) {
-  publish(outbox, actor, { type: 'scope_activity', declaration_id: claim.id, source });
+  outbox.publish(actor, { type: 'scope_activity', declaration_id: claim.id, source });
 }
 
 function checkCommit(outbox, actor) {
@@ -91,6 +100,7 @@ function checkCommit(outbox, actor) {
 
 function subscribe(outbox, actor, args) {
   const watchers = [];
+  let paths;
   function stop(error) {
     for (const watcher of watchers) watcher.close();
     console.error(error.message);
@@ -100,10 +110,12 @@ function subscribe(outbox, actor, args) {
   try {
     if (args.length === 1 && args[0] === '--worktree' && validActor(actor) && actor !== 'main') {
       const root = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trimEnd();
+      paths = activeScopes(outbox).get(actor)?.paths;
       watchers.push(watch(root, { recursive: true }, (_, filename) => {
         if (!filename) return;
         const path = filename.split(sep).join('/');
         if (path === '.git' || path.startsWith('.git/')) return;
+        if (!paths?.some(scope => contains(scope, path))) return;
         try {
           const claim = activeScopes(outbox).get(actor);
           if (claim?.paths.some(scope => contains(scope, path))) {
@@ -116,7 +128,11 @@ function subscribe(outbox, actor, args) {
     } else if (args.length) {
       throw new Error('Usage: watch [--worktree (with a worker AGENT_ID)]');
     }
-    watchers.push(watchEvents(outbox, event => {
+    watchers.push(outbox.watch(event => {
+      if (event.actor === actor) {
+        if (event.type === 'scope_declared') paths = declaredPaths(event) ?? paths;
+        if (event.type === 'scope_released') paths = undefined;
+      }
       if (event.type !== 'scope_activity') console.log(JSON.stringify(event));
     }));
     for (const watcher of watchers) watcher.on('error', stop);
@@ -125,8 +141,9 @@ function subscribe(outbox, actor, args) {
   }
 }
 
-function run([command, ...args], { AGENT_OUTBOX: outbox, AGENT_ID: actor }) {
-  if (!outbox || !isAbsolute(outbox)) throw new Error('Set AGENT_OUTBOX to the shared absolute directory');
+function run([command, ...args], env) {
+  const { AGENT_ID: actor } = env;
+  const outbox = openAgentOutbox(env);
   if (command === 'watch') {
     subscribe(outbox, actor, args);
     return;
@@ -139,7 +156,7 @@ function run([command, ...args], { AGENT_OUTBOX: outbox, AGENT_ID: actor }) {
       if (actor === 'main' || !args.length || !args.every(validScope)) {
         throw new Error('Workers declare repository-relative files or directories ending in /');
       }
-      publish(outbox, actor, { type: 'scope_declared', paths: [...new Set(args)], idle_timeout_ms: timeout });
+      outbox.publish(actor, { type: 'scope_declared', paths: [...new Set(args)], idle_timeout_ms: timeout });
       break;
     }
     case 'activity': {
@@ -150,7 +167,7 @@ function run([command, ...args], { AGENT_OUTBOX: outbox, AGENT_ID: actor }) {
     }
     case 'release':
       if (actor === 'main' || args.length) throw new Error('Workers release their own scope');
-      publish(outbox, actor, { type: 'scope_released' });
+      outbox.publish(actor, { type: 'scope_released' });
       break;
     case 'check-commit':
       if (actor !== 'main') checkCommit(outbox, actor);
@@ -162,7 +179,7 @@ function run([command, ...args], { AGENT_OUTBOX: outbox, AGENT_ID: actor }) {
           !/^[a-f0-9]{40}$/.test(sha ?? '') || !reason?.trim()) {
         throw new Error('Usage: repair WORKER CANDIDATE_SHA REASON [CI_RUN_URL]');
       }
-      publish(outbox, actor, { type: 'repair_requested', target, sha, reason, run_url });
+      outbox.publish(actor, { type: 'repair_requested', target, sha, reason, run_url });
       break;
     }
     default:

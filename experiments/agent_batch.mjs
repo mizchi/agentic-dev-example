@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { devCheckpoint, linearCommits, requireSigner, taskGroups, workerCommit } from './agent_commits.mjs';
-import { publish, readEvents } from './events.mjs';
+import { openLocalOutbox } from '../lib/outbox/local.mjs';
 import { passed, workflows } from './github_runs.mjs';
 
 const devRef = 'refs/heads/dev';
@@ -116,7 +116,7 @@ function stage(path, origin, branch, record, squash) {
 function promote(outbox, batch, record, { latest, security }) {
   const { branch, before, candidate, observed_at_ms } = record;
   const devThrough = record.dev_through ?? candidate;
-  const previous = readEvents(outbox).find(event => event.type === 'main_merged' && event.batch === batch &&
+  const previous = outbox.snapshot().events.find(event => event.type === 'main_merged' && event.batch === batch &&
     event.before === before && event.through === candidate);
   if (previous) return previous;
 
@@ -151,7 +151,7 @@ function promote(outbox, batch, record, { latest, security }) {
   if (heads(mainRef)[mainRef] !== candidate) throw new Error('Could not confirm promoted main SHA');
   const confirmed = Date.now();
   const devStarted = Date.parse(fast?.createdAt);
-  return publish(outbox, 'main', {
+  return outbox.publish('main', {
     type: 'main_merged', ref: mainRef, source_ref: devRef, batch, before, through: candidate,
     dev_through: devThrough,
     run_url: full.url, security_run_url: inspection.url, batch_to_main_ms: confirmed - observed_at_ms,
@@ -188,7 +188,7 @@ function main() {
     const run = checks.latest('full.yml', branch, record.candidate);
     return { ...record, run, security: checks.security(record, run) };
   }
-  return promote(outbox, batch, record, checks);
+  return promote(openLocalOutbox(outbox), batch, record, checks);
 }
 
 try {
