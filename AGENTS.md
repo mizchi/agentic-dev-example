@@ -22,7 +22,9 @@
 
 ## Orchestrator
 
-- Serialize promotion batches. When a batch closes, record the observed `dev` and `main` SHAs and the worker assignments. Use a separate checkout to inspect the batch while workers continue writing to `dev`.
+- Group new `dev` heads into batches. A push notification, a poll, or a worker
+  reporting its pushed SHA can wake the orchestrator. Keep one promotion in flight.
+- When a batch closes, record the observed `dev` and `main` SHAs and the worker assignments. Use a separate checkout to inspect the batch while workers continue writing to `dev`.
 - Push the chosen SHA to `candidate/<batch>` to run `Full CI`. Inspect the exact SHA, branch and workflow result. On failure, assign a scoped fix and a regression test. Publish the fix to `dev` through the worker protocol, then select and verify a fresh candidate.
 - Promote the exact successful candidate SHA. Keep `main` history by verifying ancestry and using an explicit lease on the observed `main` SHA. If `main` moved, start a new promotion decision. A later `dev` push belongs to a later batch.
 - Cut each `release/vX.Y.Z` from a specific `main` SHA that passed `Full CI` on `main`.
