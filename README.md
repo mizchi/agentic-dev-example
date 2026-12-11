@@ -101,6 +101,25 @@ node experiments/agent_events.mjs watch
 node experiments/agent_events.mjs release
 ```
 
+Scopes expire after **15 minutes without recorded work**. Run `watch --worktree`
+in the worker's checkout with its `AGENT_ID` to record edits inside the scope.
+In-scope commits also record work. Use `activity` while doing work that leaves
+files unchanged. An idle subscriber does not extend the timeout. If a scope
+has expired, declare it again before resuming.
+
+担当範囲は**最後の作業記録から15分**で解放されます。作業担当のチェックアウトで
+`AGENT_ID` を指定して `watch --worktree` を動かすと、範囲内の編集を記録します。
+範囲内のコミット操作も記録されます。ファイルを変更しない作業は `activity` で
+記録できます。購読したまま待機している間は期限が延びません。期限が切れた後は
+作業の再開前に改めて宣言します。
+
+```sh
+node experiments/agent_events.mjs declare --timeout 30m src/
+node experiments/agent_events.mjs watch --worktree
+# From the worker's other terminal, during work with no file edits
+node experiments/agent_events.mjs activity
+```
+
 The main session uses the inspected candidate's full SHA and can add a CI run
 URL as the final argument. This example uses the earlier failing candidate.
 

@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
 const client = fileURLToPath(new URL('../../experiments/agent_events.mjs', import.meta.url));
@@ -29,11 +30,12 @@ function fixture(t) {
   }
 
   return {
+    outbox,
     worktree,
     git: (args, actor = 'formatter') => run('git', args, actor),
     event: (actor, ...args) => run(process.execPath, [client, ...args], actor),
-    subscriber() {
-      const child = spawn(process.execPath, [client, 'watch'], options('formatter'));
+    subscriber(...args) {
+      const child = spawn(process.execPath, [client, 'watch', ...args], options('formatter'));
       const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
       t.after(() => child.kill());
       return async () => {
@@ -84,6 +86,7 @@ test('delivers a scope and a targeted repair request to both outbox subscribers'
     const declarations = await Promise.all(subscribers.map(next => next()));
     assert.equal(declarations[0].type, 'scope_declared');
     assert.deepEqual(declarations[0].paths, ['src/format.mjs']);
+    assert.equal(declarations[0].idle_timeout_ms, 15 * 60_000);
     assert.deepEqual(declarations[1], declarations[0]);
 
     const sha = 'a'.repeat(40);
@@ -96,4 +99,68 @@ test('delivers a scope and a targeted repair request to both outbox subscribers'
       assert.equal(repair.reason, 'Combined options failed');
       assert.equal(repair.run_url, 'https://example.test/run/1');
     }
+  });
+
+test('expires an inactive scope, renews activity within the timeout, and ignores late activity', t => {
+  const { outbox, worktree, git, event } = fixture(t);
+  git(['init', '-q']);
+  writeFileSync(join(worktree, 'greeting.mjs'), 'export const greeting = "hi";\n');
+  git(['add', 'greeting.mjs']);
+  event('formatter', 'declare', 'greeting.mjs');
+
+  const now = Date.now();
+  const since = minutes => now - minutes * 60_000;
+  function claim(actor, declared, lastWorked, timeout) {
+    const path = join(outbox, `agent-${actor}.jsonl`);
+    const declaration = {
+      type: 'scope_declared', actor, id: actor + '-claim', paths: ['greeting.mjs'],
+      published_at_ms: since(declared), idle_timeout_ms: timeout,
+    };
+    appendFileSync(path, JSON.stringify(declaration) + '\n');
+    if (lastWorked !== undefined) {
+      const activity = { type: 'scope_activity', actor, declaration_id: declaration.id,
+        published_at_ms: since(lastWorked) };
+      appendFileSync(path, JSON.stringify(activity) + '\n');
+    }
+  }
+
+  claim('inactive', 16);
+  claim('active', 16, 2);
+  claim('too_late', 16, 0);
+  claim('short', 3, 1, 30_000);
+  claim('long', 16, undefined, 30 * 60_000);
+
+  const { stderr } = event('formatter', 'check-commit');
+  assert.match(stderr, /active claims staged paths/);
+  assert.match(stderr, /long claims staged paths/);
+  assert.doesNotMatch(stderr, /inactive|too_late|short/);
+});
+
+test('records worktree edits and explicit activity for the active declaration',
+  { timeout: 10_000 }, async t => {
+    const { outbox, worktree, git, event, subscriber } = fixture(t);
+    git(['init', '-q']);
+    mkdirSync(join(worktree, 'src'));
+    const source = join(worktree, 'src', 'greeting.mjs');
+    writeFileSync(source, 'export const greeting = "hi";\n');
+    event('formatter', 'declare', '--timeout', '30m', 'src/');
+    const nextNotice = subscriber('--worktree');
+    const declaration = await nextNotice();
+    assert.equal(declaration.idle_timeout_ms, 30 * 60_000);
+
+    const journal = join(outbox, 'agent-formatter.jsonl');
+    const records = () => readFileSync(journal, 'utf8').trimEnd().split('\n').map(line => JSON.parse(line));
+    assert.equal(records().length, 1);
+    writeFileSync(source, 'export const greeting = "hello";\n');
+    let edit;
+    while (!edit && !t.signal.aborted) {
+      edit = records().find(entry => entry.source === 'worktree');
+      if (!edit) await delay(30, undefined, { signal: t.signal });
+    }
+    assert.equal(edit.declaration_id, declaration.id);
+
+    event('formatter', 'activity');
+    assert.equal(records().find(entry => entry.source === 'manual').declaration_id, declaration.id);
+    event('main', 'repair', 'formatter', 'b'.repeat(40), 'Example alert');
+    assert.equal((await nextNotice()).type, 'repair_requested');
   });

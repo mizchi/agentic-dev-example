@@ -13,6 +13,11 @@
   Before editing, publish `scope_declared` with repository-relative files or
   directories. Subscribe to the outbox, update your declaration when the task
   moves, and publish `scope_released` when you finish.
+- Use `watch --worktree` in your checkout to record edits inside your scope.
+  The commit hook records in-scope commit activity. Use `activity` when doing
+  work that does not touch files. A scope expires after 15 minutes without
+  recorded work by default. Pass `declare --timeout 30m` to change the idle
+  interval, and declare again before resuming after expiry.
 - Enable the sample pre-commit hook for agent commits. It reports overlap
   with known active scopes and staged files outside your declaration. Review
   the warning and coordinate with the named worker before pushing overlap.

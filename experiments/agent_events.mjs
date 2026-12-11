@@ -1,6 +1,17 @@
 import { execFileSync } from 'node:child_process';
-import { isAbsolute } from 'node:path';
+import { watch } from 'node:fs';
+import { isAbsolute, sep } from 'node:path';
 import { publish, readEvents, validActor, watchEvents } from './events.mjs';
+
+const defaultTimeout = 15 * 60_000;
+const durationUnits = { s: 1_000, m: 60_000, h: 3_600_000 };
+
+function idleTimeout(value) {
+  const match = /^([1-9]\d*)([smh])$/.exec(value);
+  const milliseconds = match && Number(match[1]) * durationUnits[match[2]];
+  if (!Number.isSafeInteger(milliseconds)) throw new Error('Use a positive timeout such as 15m');
+  return milliseconds;
+}
 
 function validScope(path) {
   const parts = path.replace(/\/$/, '').split('/');
@@ -11,21 +22,52 @@ function contains(scope, path) {
   return scope.endsWith('/') ? path.startsWith(scope) : scope === path;
 }
 
+function activeScopes(outbox) {
+  const claims = new Map();
+  for (const event of readEvents(outbox)) {
+    const claim = claims.get(event.actor);
+    const timestamp = event.published_at_ms;
+    switch (event.type) {
+      case 'scope_declared':
+        claims.set(event.actor, {
+          id: event.id, paths: event.paths, timeout: event.idle_timeout_ms ?? defaultTimeout,
+          lastActivity: timestamp,
+        });
+        break;
+      case 'scope_activity':
+        if (claim && claim.id === event.declaration_id && timestamp >= claim.lastActivity &&
+            timestamp - claim.lastActivity < claim.timeout) claim.lastActivity = timestamp;
+        break;
+      case 'scope_released':
+        claims.delete(event.actor);
+        break;
+    }
+  }
+  const now = Date.now();
+  for (const [actor, claim] of claims) {
+    if (now - claim.lastActivity >= claim.timeout) claims.delete(actor);
+  }
+  return claims;
+}
+
+function recordActivity(outbox, actor, claim, source) {
+  publish(outbox, actor, { type: 'scope_activity', declaration_id: claim.id, source });
+}
+
 function checkCommit(outbox, actor) {
   const staged = execFileSync('git', ['diff', '--cached', '--name-only', '--no-renames', '-z'],
     { encoding: 'utf8' }).split('\0').filter(Boolean);
   if (staged.length === 0) return;
 
-  const claims = new Map();
-  for (const event of readEvents(outbox)) {
-    if (event.type === 'scope_declared') claims.set(event.actor, event.paths);
-    if (event.type === 'scope_released') claims.delete(event.actor);
-  }
-
-  const own = claims.get(actor);
+  const claims = activeScopes(outbox);
+  const ownClaim = claims.get(actor);
+  const own = ownClaim?.paths;
   if (!own) {
     console.error(`scope warning: ${actor} has no active scope declaration`);
   } else {
+    if (staged.some(path => own.some(scope => contains(scope, path)))) {
+      recordActivity(outbox, actor, ownClaim, 'commit');
+    }
     for (const path of staged) {
       if (!own.some(scope => contains(scope, path))) {
         console.error(`scope warning: ${JSON.stringify(path)} is outside ${actor}'s declared scope`);
@@ -33,7 +75,7 @@ function checkCommit(outbox, actor) {
     }
   }
 
-  for (const [owner, scopes] of claims) {
+  for (const [owner, { paths: scopes }] of claims) {
     if (owner === actor) continue;
     const touched = staged.filter(path => scopes.some(scope => contains(scope, path)));
     if (touched.length) {
@@ -47,26 +89,65 @@ function checkCommit(outbox, actor) {
   }
 }
 
+function subscribe(outbox, actor, args) {
+  const watchers = [];
+  function stop(error) {
+    for (const watcher of watchers) watcher.close();
+    console.error(error.message);
+    process.exitCode = 1;
+  }
+
+  try {
+    if (args.length === 1 && args[0] === '--worktree' && validActor(actor) && actor !== 'main') {
+      const root = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trimEnd();
+      watchers.push(watch(root, { recursive: true }, (_, filename) => {
+        if (!filename) return;
+        const path = filename.split(sep).join('/');
+        if (path === '.git' || path.startsWith('.git/')) return;
+        try {
+          const claim = activeScopes(outbox).get(actor);
+          if (claim?.paths.some(scope => contains(scope, path))) {
+            recordActivity(outbox, actor, claim, 'worktree');
+          }
+        } catch (error) {
+          stop(error);
+        }
+      }));
+    } else if (args.length) {
+      throw new Error('Usage: watch [--worktree (with a worker AGENT_ID)]');
+    }
+    watchers.push(watchEvents(outbox, event => {
+      if (event.type !== 'scope_activity') console.log(JSON.stringify(event));
+    }));
+    for (const watcher of watchers) watcher.on('error', stop);
+  } catch (error) {
+    stop(error);
+  }
+}
+
 function run([command, ...args], { AGENT_OUTBOX: outbox, AGENT_ID: actor }) {
   if (!outbox || !isAbsolute(outbox)) throw new Error('Set AGENT_OUTBOX to the shared absolute directory');
   if (command === 'watch') {
-    const watcher = watchEvents(outbox, event => console.log(JSON.stringify(event)));
-    watcher.on('error', error => {
-      console.error(error.message);
-      process.exitCode = 1;
-      watcher.close();
-    });
+    subscribe(outbox, actor, args);
     return;
   }
 
   if (!validActor(actor)) throw new Error('Set AGENT_ID to your agent name');
   switch (command) {
-    case 'declare':
+    case 'declare': {
+      const timeout = args[0] === '--timeout' ? idleTimeout(args.splice(0, 2)[1]) : defaultTimeout;
       if (actor === 'main' || !args.length || !args.every(validScope)) {
         throw new Error('Workers declare repository-relative files or directories ending in /');
       }
-      publish(outbox, actor, { type: 'scope_declared', paths: [...new Set(args)] });
+      publish(outbox, actor, { type: 'scope_declared', paths: [...new Set(args)], idle_timeout_ms: timeout });
       break;
+    }
+    case 'activity': {
+      const claim = activeScopes(outbox).get(actor);
+      if (args.length || !claim) throw new Error('Activity requires an active scope. Declare it again if expired.');
+      recordActivity(outbox, actor, claim, 'manual');
+      break;
+    }
     case 'release':
       if (actor === 'main' || args.length) throw new Error('Workers release their own scope');
       publish(outbox, actor, { type: 'scope_released' });
@@ -85,7 +166,7 @@ function run([command, ...args], { AGENT_OUTBOX: outbox, AGENT_ID: actor }) {
       break;
     }
     default:
-      throw new Error('Usage: agent_events.mjs declare PATH... | release | watch | check-commit | repair ...');
+      throw new Error('Usage: agent_events.mjs declare [--timeout 15m] PATH... | activity | release | watch | check-commit | repair ...');
   }
 }
 

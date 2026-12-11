@@ -169,7 +169,9 @@ async function deliverEvents(notifications, agents, before) {
 
 const inbox = new EventEmitter();
 const notifications = on(inbox, 'notice', { signal: timeout });
-const watcher = watchEvents(directory, event => inbox.emit('notice', event, Date.now()));
+const watcher = watchEvents(directory, event => {
+  if (event.type !== 'scope_activity') inbox.emit('notice', event, Date.now());
+});
 watcher.on('error', error => inbox.emit('error', error));
 const stopped = new Promise((_, reject) => {
   timeout.addEventListener('abort', () => reject(new Error('Outbox experiment timed out')), { once: true });
