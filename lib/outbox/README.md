@@ -38,3 +38,7 @@ One-shot operations return one JSON line. A watch streams one event per line
 for as long as the client keeps stdin open. Requests are limited to 64 KiB.
 The SSH adapter bounds one-shot replies to 16 MiB. Disconnects surface as
 subscription errors so the caller can decide when to reconnect.
+
+The [Pi Durable container experiment](../../experiments/pi_durable/README.md)
+uses replay and event IDs to recover an interrupted worker with a private
+SQLite volume.
