@@ -1,0 +1,9 @@
+#!/bin/sh
+
+if [ -z "${AGENT_OUTBOX:-}" ] && [ -z "${AGENT_ID:-}" ]; then
+  exit 0
+fi
+
+if ! node experiments/agent_events.mjs check-commit; then
+  echo "scope warning: unable to check the shared outbox" >&2
+fi

@@ -1,39 +1,132 @@
 # Agentic development example
 
-An agent team writes directly to `dev`. A dedicated orchestrator batches those
-changes, sends a fixed candidate SHA through full CI, and publishes that SHA to
-`main`. A release branch records a verified `main` commit.
+An agent team writes directly to `dev`. The main session batches those changes,
+checks a fixed candidate SHA in GitHub Actions, and promotes it to `main`. A
+release branch records a verified `main` commit.
 
-The [agent instructions](AGENTS.md) describe the roles and push protocol.
+複数のエージェントが `dev` に直 push します。親セッションが変更をまとめ、
+候補の SHA を GitHub Actions で検証してから `main` に昇格させます。
+リリースブランチは検証済みの `main` の SHA から切ります。
 
-Read the [Japanese walkthrough](article.md) for the recorded push collision,
-failed integration check, scoped repair, and release.
+[Agent instructions / エージェント向け規約](AGENTS.md) · [Japanese walkthrough / 実演記事](article.md)
 
-With Node.js 24 and npm, run:
+## Shared outbox
+
+```mermaid
+flowchart TD
+  W["Workers / 子エージェント"]
+  O["Shared JSONL outbox / 共有通知"]
+  H["Pre-commit checks staged paths / ステージ済みパスを照合"]
+  D["dev · Fast CI / 簡易 CI"]
+  P["Orchestrator / 親セッション"]
+  C["Candidate · Full CI / 候補の完全 CI"]
+  M["main"]
+  R["release"]
+
+  W -->|"declare or release scope / 作業範囲を宣言・解放"| O
+  O -->|"scope and repair notices / 範囲と修正依頼を通知"| W
+  O -->|"active scopes / 有効な宣言"| H
+  H -->|"warn on overlap / 重複を警告"| W
+  W -->|"direct push / 直 push"| D
+  D -->|"batch changes / 変更をまとめる"| P
+  P -->|"verify exact SHA / 候補 SHA を検証"| C
+  C -->|"fails or needs revision / 失敗・要修正"| P
+  P -->|"repair_requested / 修正を依頼"| O
+  C -->|"parent promotes verified SHA / 親が検証済み SHA を昇格"| M
+  M -->|"main_merged by parent / 親が昇格済み SHA を通知"| O
+  M -->|"release from verified SHA / 検証済み SHA から切り出し"| R
+```
+
+### English
+
+Each worker declares its files and directories in the shared outbox before
+editing. All subscribers can see the declaration. At commit time the Git hook
+compares staged paths and the worker's declared scope with active peer scopes.
+Warnings name the worker and paths so the team can coordinate before pushing.
+
+The main session sends `repair_requested` when a candidate fails a check or
+needs changes to meet the task. The event names the responsible worker,
+candidate SHA, and reason. Once full CI passes and the same SHA reaches
+`main`, the main session broadcasts `main_merged`.
+
+### 日本語
+
+各子エージェントは、編集前に担当ファイルとディレクトリを共有 outbox に
+宣言します。購読中の全員に通知が届きます。Git フックはコミット直前に、
+ステージ済みのパスと自分の宣言を、ほかのエージェントの有効な宣言と
+照合します。重複していれば相手とパスを警告し、push 前の調整に使えます。
+
+候補がテストを通らなかったり、変更内容が目的に合わなかったりすると、
+親セッションは担当者、候補 SHA、修正理由を `repair_requested` で通知します。
+完全 CI を通った SHA が `main` に入ったら、親が `main_merged` で全員に知らせます。
+
+## Try it / 実行手順
+
+With Node.js 24 and npm / Node.js 24 と npm で実行します。
 
 ```sh
 npm run check:full
 node src/cli.mjs --upper --json Ada
 ```
 
-The CLI prints `{"greeting":"HELLO, ADA!"}`.
+The CLI prints / CLI の出力は `{"greeting":"HELLO, ADA!"}` です。
 
-## Notify real agents after a promotion
+Create one outbox outside the clone. Pass its same absolute path to every agent
+process, and give each worker a distinct ID. The commit hook is opt-in and emits
+advisory warnings.
 
-With the Codex and Claude Code CLIs signed in, run this from the example clone:
+outbox は clone の外に一つ作り、同じ絶対パスを全エージェントに渡します。
+`AGENT_ID` は担当ごとに変えます。コミットフックは有効化した clone で警告を出します。
 
 ```sh
-outbox=$(mktemp -d)
-node experiments/agent_outbox.mjs "$outbox"
+export AGENT_OUTBOX=$(mktemp -d)
+export AGENT_ID=formatter
+git config --local core.hooksPath .githooks
+node experiments/agent_events.mjs declare src/format.mjs test/unit/format.test.mjs
 ```
 
-After `ARMED`, have the main session promote a verified candidate from `dev`
-to `main` using [AGENTS.md](AGENTS.md). The experiment observes both remote refs
-and records one `main_merged` event in `main.jsonl` with the previous and promoted
-`main` SHAs. Both agent subprocesses acknowledge the promoted SHA in
-`receipts.jsonl`. Keep the outbox path outside the clone. A native subagent can
-watch the same directory for `main.jsonl` and report the SHA independently.
+Use a trailing `/` for a directory scope, such as `src/`. Run `watch` in a
+second terminal with the same `AGENT_OUTBOX`. It replays existing notifications
+and streams new JSONL events. Publish `release` to close your scope.
 
-The run exits after one batch or a two-minute timeout. It polls Git for the
-remote ref and uses filesystem events for local delivery. Agent stderr is
-saved alongside the receipts.
+ディレクトリは `src/` のように末尾にスラッシュを付けます。同じ
+`AGENT_OUTBOX` を指定した別端末で `watch` を起動すると、既存の通知と新着を
+読めます。作業が終わったら `release` で範囲を解放します。
+
+```sh
+# Subscriber terminal / 購読する端末
+node experiments/agent_events.mjs watch
+
+# Worker terminal, when done / 作業担当の端末で、作業終了時
+node experiments/agent_events.mjs release
+```
+
+The main session uses the inspected candidate's full SHA and can add a CI run
+URL as the final argument. This example uses the earlier failing candidate.
+
+親セッションは検証した候補の完全な SHA を指定し、必要に応じて最後の引数に
+CI 実行 URL を渡します。例では以前失敗した候補を使います。
+
+```sh
+candidate_sha=6a383b05ca2c4a92305f3c9a96be3a049d101d10
+AGENT_ID=main node experiments/agent_events.mjs repair \
+  formatter "$candidate_sha" 'Keep the JSON key lowercase when both flags are used.' \
+  https://github.com/mizchi/agentic-dev-example/actions/runs/48746856563
+```
+
+## Live agent demo / 実エージェントでの実演
+
+With the Codex and Claude Code CLIs signed in, run the relay with a shared outbox.
+It forwards notices to both subprocesses and records acknowledgments in
+`receipts.jsonl`. After `ARMED`, declare scopes, request repairs, or promote a
+verified `dev` candidate using [AGENTS.md](AGENTS.md). The relay exits after the
+first promotion or a two-minute timeout.
+
+Codex と Claude Code の CLI にログインした状態で、共有 outbox を指定して
+起動します。通知は両方の子プロセスに届き、受領結果は `receipts.jsonl` に
+残ります。 `ARMED` の後で作業範囲の宣言、修正依頼、検証済み候補の昇格を
+試せます。最初の昇格か2分のタイムアウトで終了します。
+
+```sh
+node experiments/agent_outbox.mjs "$AGENT_OUTBOX"
+```

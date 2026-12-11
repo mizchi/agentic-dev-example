@@ -8,7 +8,14 @@
 
 ## Workers
 
-- Read this file and the task's file scope. Work in a separate checkout from a recorded `dev` SHA.
+- Work in a separate checkout from a recorded `dev` SHA. Give each active worker
+  a distinct `AGENT_ID` and share one absolute `AGENT_OUTBOX` across the team.
+  Before editing, publish `scope_declared` with repository-relative files or
+  directories. Subscribe to the outbox, update your declaration when the task
+  moves, and publish `scope_released` when you finish.
+- Enable the sample pre-commit hook for agent commits. It reports overlap
+  with known active scopes and staged files outside your declaration. Review
+  the warning and coordinate with the named worker before pushing overlap.
 - Commit each verified increment. At each commit boundary, fetch `dev` and
   rebase your unpublished commits when its HEAD has advanced. Repeat before
   pushing if another worker landed changes. Rerun `npm run check:fast` after
@@ -32,6 +39,12 @@
   reporting its pushed SHA can wake the orchestrator. Keep one promotion in flight.
 - When a batch closes, record the observed `dev` and `main` SHAs and the worker assignments. Use a separate checkout to inspect the batch while workers continue writing to `dev`.
 - Push the chosen SHA to `candidate/<batch>` to run `Full CI`. Inspect the exact SHA, branch and workflow result. On failure, assign a scoped fix and a regression test. Publish the fix to `dev` through the worker protocol, then select and verify a fresh candidate.
+- When a candidate fails a check the worker has not addressed, or the batch
+  diverges from its intended behavior, publish `repair_requested`. Name the
+  worker, exact candidate SHA, observed problem, and CI link when available.
+  Keep that candidate out of `main` and ask the worker to fix it on `dev` and
+  add the regression test when applicable. Workers act on requests naming
+  their `AGENT_ID` and send back the new SHA and verification.
 - Promote the exact successful candidate SHA. Keep `main` history by verifying ancestry and using an explicit lease on the observed `main` SHA. If `main` moved, start a new promotion decision. A later `dev` push belongs to a later batch.
 - After the remote confirms the promotion, append a `main_merged` event to
   the shared outbox. Include the previous `main` SHA and the promoted SHA
@@ -43,3 +56,5 @@
 
 Node.js 24 with npm. `npm run check:fast` runs syntax lint and unit tests.
 `npm run check:full` adds tests against the CLI. The sample has zero package dependencies.
+
+The [README](README.md#shared-outbox) shows the event commands and hook setup.
