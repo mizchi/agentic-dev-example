@@ -6,34 +6,29 @@ import { createRegistry, Harness } from '@earendil-works/pi-durable';
 import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node';
 import { openSshOutbox } from '../outbox_client.mjs';
 
-const actor = 'pi-worker';
+const actor = process.env.AGENT_ID || 'pi-worker';
 const kind = 'outbox.repair_requested';
 
-function nextRepair(outbox) {
-  return new Promise((resolve, reject) => {
-    const subscription = outbox.watch(event => {
-      if (event.actor !== 'main' || event.target !== actor) return;
-      if (event.type === 'worker_ready') console.log('SUBSCRIBED');
-      if (event.type === 'repair_requested') {
-        subscription.close();
-        clearTimeout(timeout);
-        resolve(event);
-      }
-    });
-    const timeout = setTimeout(() => {
-      subscription.close();
-      reject(new Error('Timed out waiting for a repair request'));
-    }, 15_000);
-    subscription.on('error', error => {
-      clearTimeout(timeout);
-      reject(error);
-    });
+async function nextRepair(outbox) {
+  const { promise, resolve, reject } = Promise.withResolvers();
+  const subscription = outbox.watch(event => {
+    if (event.actor !== 'main' || event.target !== actor) return;
+    if (event.type === 'worker_ready') console.log('SUBSCRIBED');
+    if (event.type === 'repair_requested') resolve(event);
   });
+  subscription.once('error', reject);
+  const timeout = setTimeout(reject, 15_000, new Error('Timed out waiting for a repair request'));
+  try {
+    return await promise;
+  } finally {
+    clearTimeout(timeout);
+    subscription.close();
+  }
 }
 
 const outbox = openSshOutbox(process.env.AGENT_OUTBOX_SSH);
 const event = await nextRepair(outbox);
-const storage = await openNodeSqliteStorage('/state/session.sqlite');
+const storage = await openNodeSqliteStorage(process.env.PI_DURABLE_DB || '/state/session.sqlite');
 const harness = await Harness.open(storage, { models: createModels(), registry: createRegistry() }, context);
 try {
   const conversation = await harness.root(context);

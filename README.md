@@ -192,9 +192,19 @@ worker 側の SSH 設定では、例えば `team-outbox` にホスト、ログ�
 ```sh
 export AGENT_OUTBOX_SSH=team-outbox
 export AGENT_ID=exe-worker-1
+printf '%s\n' '{"op":"snapshot"}' | "${OUTBOX_BIN:-outbox}" ssh "$AGENT_OUTBOX_SSH"
 node experiments/agent_events.mjs declare src/
 node experiments/agent_events.mjs watch --worktree
 ```
+
+For exe.dev, SSH into an existing VM and run the same commands in the
+checkout. The snapshot is a connection test and only needs `outbox` and
+OpenSSH. The repository hooks and agent commands use the Node.js setup above.
+[exe.dev SSH destinations](https://exe.dev/docs/api).
+
+exe.dev では既存 VM に SSH で入り、チェックアウトで同じコマンドを実行します。
+接続確認の `snapshot` は `outbox` と OpenSSH だけで動きます。リポジトリの
+フックとエージェント用 CLI は前述の Node.js 環境を使います。
 
 The key selects the writer and the event types it may publish. The outbox
 host stamps each event and evaluates the time used by scope expiry. Restarting
