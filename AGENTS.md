@@ -43,6 +43,9 @@
 - Group new `dev` heads into batches. A push notification, a poll, or a worker
   reporting its pushed SHA can wake the orchestrator. Keep one promotion in flight.
 - When a batch closes, record the observed `dev` and `main` SHAs and the worker assignments. Use a separate checkout to inspect the batch while workers continue writing to `dev`.
+- Use `agent_batch.mjs stage BATCH` to pin the candidate and `status BATCH`
+  to inspect its exact Full CI run. Choose a fresh batch name for a new
+  candidate. Run `promote BATCH` when the reviewed candidate is ready.
 - Push the chosen SHA to `candidate/<batch>` to run `Full CI`. Inspect the exact SHA, branch and workflow result. On failure, assign a scoped fix and a regression test. Publish the fix to `dev` through the worker protocol, then select and verify a fresh candidate.
 - When a candidate fails a check the worker has not addressed, or the batch
   diverges from its intended behavior, publish `repair_requested`. Name the
@@ -55,6 +58,8 @@
   the shared outbox. Include the previous `main` SHA and the promoted SHA
   (`through`) so active workers know what has reached `main`. Workers still
   rebase unpublished work onto `dev`.
+  The batch command records the event and timing after confirming the remote.
+  Run `agent_outbox.mjs` with `--relay-only` when using the batch command.
 - Cut each `release/vX.Y.Z` from a specific `main` SHA that passed `Full CI` on `main`.
 
 ## Sample

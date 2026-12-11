@@ -139,6 +139,33 @@ AGENT_ID=main node experiments/agent_events.mjs repair \
   https://github.com/mizchi/agentic-dev-example/actions/runs/48746856563
 ```
 
+## Promote a batch / バッチの昇格
+
+With GitHub CLI authenticated, the main session can pin the current `dev` SHA,
+inspect its Full CI result, and promote it after reviewing the candidate.
+Choose a new batch name when selecting a new candidate after a repair.
+
+GitHub CLI にログインした親セッションは、`dev` の SHA を候補として固定し、
+完全 CI の結果と変更内容を確認してから昇格できます。修正後の SHA を候補に
+する場合は、新しいバッチ名を使います。
+
+```sh
+export AGENT_ID=main
+node experiments/agent_batch.mjs stage batch_001
+node experiments/agent_batch.mjs status batch_001
+node experiments/agent_batch.mjs promote batch_001
+```
+
+`promote` verifies the exact Full CI run and the observed `main` ref before
+pushing. The `main_merged` event includes `batch_to_main_ms` from candidate
+selection to remote confirmation. When the matching Fast CI run is available,
+`dev_run_to_main_ms` starts at that run's creation time on GitHub.
+
+`promote` は候補と同じ SHA の完全 CI と `main` の更新前の SHA を確認します。
+`main_merged` に候補選択から昇格確認までの `batch_to_main_ms` が入ります。
+同じ SHA の Fast CI 実行があれば、GitHub がその実行を作成した時刻からの
+`dev_run_to_main_ms` も記録します。
+
 ## Live agent demo / 実エージェントでの実演
 
 With the Codex and Claude Code CLIs signed in, run the relay with a shared outbox.
@@ -155,3 +182,7 @@ Codex と Claude Code の CLI にログインした状態で、共有 outbox を
 ```sh
 node experiments/agent_outbox.mjs "$AGENT_OUTBOX"
 ```
+
+When `agent_batch.mjs promote` publishes the event, run the relay with
+`--relay-only`. `agent_batch.mjs promote` で昇格する場合は、relay に
+`--relay-only` を付けます。

@@ -9,8 +9,10 @@ import { promisify } from 'node:util';
 import { createInterface } from 'node:readline';
 import { publish, watchEvents } from './events.mjs';
 
-assert.equal(process.argv.length, 3, 'Usage: node experiments/agent_outbox.mjs OUTBOX_DIRECTORY');
-const directory = await realpath(process.argv[2]);
+const [outbox, mode, ...extra] = process.argv.slice(2);
+assert(outbox && !extra.length && (mode === undefined || mode === '--relay-only'),
+  'Usage: node experiments/agent_outbox.mjs OUTBOX_DIRECTORY [--relay-only]');
+const directory = await realpath(outbox);
 const git = promisify(execFile);
 const timeout = AbortSignal.timeout(120_000);
 const processes = [];
@@ -182,7 +184,9 @@ try {
     const [heads, codex, claude] = await Promise.all([readRefs(), startCodex(), startClaude()]);
     const before = heads[mainRef];
     console.log('ARMED', JSON.stringify({ before, dev: heads[devRef], codex: codex.pid, claude: claude.pid }));
-    await Promise.all([deliverEvents(notifications, { codex, claude }, before), publishPromotion(before)]);
+    const delivery = deliverEvents(notifications, { codex, claude }, before);
+    if (mode === '--relay-only') await delivery;
+    else await Promise.all([delivery, publishPromotion(before)]);
   })()]);
 } finally {
   watcher.close();
