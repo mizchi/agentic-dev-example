@@ -1,3 +1,3 @@
 export function formatGreeting(greeting, options) {
-  return greeting;
+  return options.upper === true ? greeting.toUpperCase() : greeting;
 }
