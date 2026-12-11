@@ -30,13 +30,14 @@ if (args[0] === 'repo' && args[1] === 'view') {
   assert.deepEqual(args.slice(0, 2), ['run', 'list']);
   assert.equal(value('--repo'), 'github.com/test/repo');
   const workflow = value('--workflow');
-  assert.equal(value('--event'), workflow === 'fast.yml' ? 'workflow_dispatch' : 'push');
+  const event = { 'fast.yml': 'workflow_dispatch', 'promotion_security.yml': 'workflow_run' }[workflow] ?? 'push';
+  assert.equal(value('--event'), event);
   const response = JSON.parse(readFileSync(process.env.TEST_WORKFLOW_RESPONSES, 'utf8'))[workflow];
-  if (response) {
+  if (response && !Array.isArray(response)) {
     assert.equal(value('--branch'), response.headBranch);
     assert.equal(value('--commit'), response.headSha);
   }
-  console.log(JSON.stringify(response ? [response] : []));
+  console.log(JSON.stringify(Array.isArray(response) ? response : response ? [response] : []));
 }
 `, { mode: 0o755 });
 
@@ -80,7 +81,7 @@ test('pins a dev candidate and promotes its exact SHA only after full CI', t => 
 
   const failed = {
     headSha: candidate, headBranch: 'candidate/scope_trial', status: 'completed',
-    conclusion: 'failure', url: 'https://example.test/full',
+    conclusion: 'failure', url: 'https://example.test/full', databaseId: 31, attempt: 2,
   };
   writeFileSync(responses, JSON.stringify({ 'full.yml': failed }));
   assert.deepEqual(batch('status').run, failed);
@@ -89,13 +90,33 @@ test('pins a dev candidate and promotes its exact SHA only after full CI', t => 
 
   const passed = { ...failed, conclusion: 'success' };
   const devRun = { headSha: candidate, headBranch: 'dev', createdAt: new Date(Date.now() - 1_000).toISOString() };
-  writeFileSync(responses, JSON.stringify({ 'full.yml': passed, 'fast.yml': devRun }));
+  const security = { headSha: before, displayTitle: 'Security 31.2 @ ' + candidate,
+    status: 'completed', conclusion: 'success', url: 'https://example.test/security' };
+  const recordRuns = runs => writeFileSync(responses, JSON.stringify({
+    'full.yml': passed, 'fast.yml': devRun, 'promotion_security.yml': runs,
+  }));
+  recordRuns([
+    { ...security, headSha: candidate },
+    { ...security, displayTitle: 'Security 31.1 @ ' + candidate },
+    { ...security, displayTitle: 'Security 31.2 @ ' + later },
+  ]);
+  assert.equal(batch('status').security, null);
+  assert.match(batch('promote', 1), /Promotion security has not succeeded/);
+  assert.equal(ref('main'), before);
+
+  recordRuns([{ ...security, conclusion: 'failure' }]);
+  assert.equal(batch('status').security.conclusion, 'failure');
+  assert.match(batch('promote', 1), /Promotion security has not succeeded/);
+  assert.equal(ref('main'), before);
+
+  recordRuns([security]);
   const promotion = batch('promote');
   assert.equal(ref('main'), candidate);
   assert.equal(ref('dev'), later);
   assert.equal(promotion.type, 'main_merged');
   assert.equal(promotion.through, candidate);
   assert.equal(promotion.run_url, passed.url);
+  assert.equal(promotion.security_run_url, security.url);
   assert(promotion.batch_to_main_ms >= 0);
   assert(promotion.dev_run_to_main_ms >= 1_000);
   assert.deepEqual(batch('promote'), promotion);
@@ -173,8 +194,11 @@ test('checks signed worker pushes and squashes two consecutive dev batches', t =
     const createdAt = new Date(Date.now() - 1_000).toISOString();
     writeFileSync(responses, JSON.stringify({
       'full.yml': { headBranch: 'candidate/' + batchName, headSha: candidate,
-        status: 'completed', conclusion: 'success', url: 'https://example.test/squash', createdAt },
+        status: 'completed', conclusion: 'success', url: 'https://example.test/squash',
+        databaseId: 32, attempt: 1, createdAt },
       'fast.yml': { headBranch: 'dev', headSha: source, createdAt },
+      'promotion_security.yml': [{ headSha: ref('main'), displayTitle: 'Security 32.1 @ ' + candidate,
+        status: 'completed', conclusion: 'success', url: 'https://example.test/security' }],
     }));
   }
 

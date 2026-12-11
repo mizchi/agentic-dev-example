@@ -115,18 +115,34 @@ function stage(path, origin, branch, record, squash) {
 function workflows(origin) {
   const { nameWithOwner, url } = JSON.parse(run('gh', 'repo', 'view', origin, '--json', 'nameWithOwner,url'));
   const repository = new URL(url).host + '/' + nameWithOwner;
-  return function latest(workflow, branch, candidate, event = 'push') {
-    const [evidence] = JSON.parse(run('gh', 'run', 'list', '--repo', repository, '--workflow', workflow,
-      '--branch', branch, '--commit', candidate, '--event', event, '--limit', '1', '--json',
-      'headSha,headBranch,status,conclusion,createdAt,url'));
-    if (evidence && (evidence.headSha !== candidate || evidence.headBranch !== branch)) {
-      throw new Error('Workflow run does not match the pinned candidate');
-    }
-    return evidence ?? null;
+  function list(workflow, candidate, event, limit, ...filters) {
+    return JSON.parse(run('gh', 'run', 'list', '--repo', repository, '--workflow', workflow,
+      '--commit', candidate, '--event', event, '--limit', limit, '--json',
+      'headSha,headBranch,status,conclusion,createdAt,url,displayTitle,databaseId,attempt', ...filters));
+  }
+
+  return {
+    latest(workflow, branch, candidate, event = 'push') {
+      const [evidence] = list(workflow, candidate, event, '1', '--branch', branch);
+      if (evidence && (evidence.headSha !== candidate || evidence.headBranch !== branch)) {
+        throw new Error('Workflow run does not match the pinned candidate');
+      }
+      return evidence ?? null;
+    },
+    security(record, full) {
+      if (!passed(full)) return null;
+      const title = 'Security ' + full.databaseId + '.' + full.attempt + ' @ ' + record.candidate;
+      return list('promotion_security.yml', record.before, 'workflow_run', '100').find(entry =>
+        entry.headSha === record.before && entry.displayTitle === title) ?? null;
+    },
   };
 }
 
-function promote(outbox, batch, record, latest) {
+function passed(run) {
+  return run?.status === 'completed' && run.conclusion === 'success';
+}
+
+function promote(outbox, batch, record, { latest, security }) {
   const { branch, before, candidate, observed_at_ms } = record;
   const devThrough = record.dev_through ?? candidate;
   const previous = readEvents(outbox).find(event => event.type === 'main_merged' && event.batch === batch &&
@@ -134,7 +150,7 @@ function promote(outbox, batch, record, latest) {
   if (previous) return previous;
 
   const full = latest('full.yml', branch, candidate);
-  if (full?.status !== 'completed' || full.conclusion !== 'success') {
+  if (!passed(full)) {
     throw new Error('Full CI has not succeeded for ' + candidate + (full?.url ? ' ' + full.url : ''));
   }
 
@@ -143,6 +159,11 @@ function promote(outbox, batch, record, latest) {
   if (observed[ref] !== candidate) throw new Error('Candidate branch moved');
   if (observed[mainRef] !== before && observed[mainRef] !== candidate) {
     throw new Error('Main moved. Use a new batch name.');
+  }
+  const inspection = security(record, full);
+  if (!passed(inspection)) {
+    throw new Error('Promotion security has not succeeded for ' + candidate +
+      (inspection?.url ? ' ' + inspection.url : ''));
   }
   if (!observed[devRef]) throw new Error('Expected a dev HEAD');
   requireAncestor(before, candidate);
@@ -162,7 +183,7 @@ function promote(outbox, batch, record, latest) {
   return publish(outbox, 'main', {
     type: 'main_merged', ref: mainRef, source_ref: devRef, batch, before, through: candidate,
     dev_through: devThrough,
-    run_url: full.url, batch_to_main_ms: confirmed - observed_at_ms,
+    run_url: full.url, security_run_url: inspection.url, batch_to_main_ms: confirmed - observed_at_ms,
     dev_run_to_main_ms: devStarted <= confirmed ? confirmed - devStarted : undefined,
   });
 }
@@ -191,9 +212,12 @@ function main() {
   }
   if (!record) throw new Error('Stage the batch first');
 
-  const latest = workflows(origin);
-  if (command === 'status') return { ...record, run: latest('full.yml', branch, record.candidate) };
-  return promote(outbox, batch, record, latest);
+  const checks = workflows(origin);
+  if (command === 'status') {
+    const run = checks.latest('full.yml', branch, record.candidate);
+    return { ...record, run, security: checks.security(record, run) };
+  }
+  return promote(outbox, batch, record, checks);
 }
 
 try {

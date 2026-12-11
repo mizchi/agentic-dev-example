@@ -1,0 +1,70 @@
+name: Promotion security
+run-name: Security ${{ github.event.workflow_run.id }}.${{ github.event.workflow_run.run_attempt }} @ ${{ github.event.workflow_run.head_sha }}
+on:
+  workflow_run:
+    workflows: [Full CI]
+    types: [completed]
+    branches: ['candidate/**', main, 'release/**']
+permissions:
+  contents: read
+jobs:
+  scan:
+    if: >-
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install pinned scanners
+        id: scanners
+        shell: bash
+        run: |
+          tools="$RUNNER_TEMP/promotion-scanners"
+          mkdir "$tools"
+          cd "$tools"
+          curl -fsSLo gitleaks.tar.gz https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          curl -fsSLo actionlint.tar.gz https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          sha256sum -c <<'SUMS'
+          551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  gitleaks.tar.gz
+          8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  actionlint.tar.gz
+          SUMS
+          tar -xzf gitleaks.tar.gz gitleaks
+          tar -xzf actionlint.tar.gz actionlint
+          printf '%s\n' "$tools" >> "$GITHUB_PATH"
+      - name: Scan the candidate and its source history for secrets
+        shell: bash
+        env:
+          CANDIDATE: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          tools="$RUNNER_TEMP/promotion-scanners"
+          printf '[extend]\nuseDefault = true\n' > "$tools/gitleaks.toml"
+          touch "$tools/.gitleaksignore"
+          args=(--config "$tools/gitleaks.toml" --gitleaks-ignore-path "$tools/.gitleaksignore"
+            --ignore-gitleaks-allow --redact=100 --no-banner)
+
+          source_sha=$(git show -s --format=%B HEAD | git interpret-trailers --parse |
+            awk 'tolower($1) == "dev-through:" { print $2 }')
+          revisions="$CANDIDATE"
+          if [[ -n "$source_sha" ]]; then
+            [[ "$source_sha" =~ ^[0-9a-f]{40}$ ]]
+            git merge-base --is-ancestor "$source_sha" refs/remotes/origin/dev
+            test "$(git rev-parse "$source_sha^{tree}")" = "$(git rev-parse 'HEAD^{tree}')"
+            revisions="$revisions $source_sha"
+          fi
+
+          gitleaks git "${args[@]}" --log-opts="--full-history --text $revisions" .
+          gitleaks dir "${args[@]}" .
+      - name: Check workflow syntax and unsafe expressions
+        if: ${{ !cancelled() && steps.scanners.outcome == 'success' }}
+        shell: bash
+        run: |
+          config="$RUNNER_TEMP/promotion-scanners/actionlint.yaml"
+          printf '{}\n' > "$config"
+          actionlint -config-file "$config"
