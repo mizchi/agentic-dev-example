@@ -8,6 +8,12 @@ release branch records a verified `main` commit.
 候補の SHA を GitHub Actions で検証してから `main` に昇格させます。
 リリースブランチは検証済みの `main` の SHA から切ります。
 
+The [prototype-v0.1 snapshot](https://github.com/mizchi/agentic-dev-example/tree/prototype-v0.1)
+preserves the direct-push, promotion, and shared-outbox demo.
+
+[prototype-v0.1](https://github.com/mizchi/agentic-dev-example/tree/prototype-v0.1) は、
+直 push、昇格、共有 outbox を実演した時点のスナップショットです。
+
 [Agent instructions / エージェント向け規約](AGENTS.md) · [Japanese walkthrough / 実演記事](article.md)
 
 ## Shared outbox
