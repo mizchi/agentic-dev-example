@@ -43,7 +43,7 @@ flowchart TD
   W["Workers / 子エージェント"]
   O["Shared JSONL outbox / 共有通知"]
   H["Git hooks / 担当範囲・署名のフック"]
-  D["dev · Optional fast CI / 任意の簡易 CI"]
+  D["dev · Gitleaks + optional CI / Gitleaks 必須・簡易 CI 任意"]
   P["Orchestrator / 親セッション"]
   C["Candidate · Full CI and security / 候補の完全 CI とセキュリティ検査"]
   M["main"]
@@ -192,7 +192,17 @@ SSH 署名を使う場合は、各チェックアウトに `gpg.format=ssh`、
 `agent-signers.main.fingerprint` で照合します。署名付きの昇格は
 `stage-squash` を使い、各タスクに固有の件名の起点コミットを1つ用意します。
 
-## Optional dev checks / 任意の dev 検査
+## Dev checks / dev の検査
+
+Install Gitleaks and enable the repository hooks before pushing to `dev`.
+The pre-push hook scans the complete outgoing commit range. GitHub runs the
+Dev secrets workflow for every `dev` push. GitHub Push Protection is also
+enabled on the public demo repository.
+
+Gitleaks をインストールし、リポジトリのフックを有効にしてから `dev` に
+push します。pre-push は push 対象のコミット範囲全体を検査します。GitHub
+でも `dev` の push ごとに Dev secrets が走ります。この公開リポジトリでは
+GitHub Push Protection も有効です。
 
 Workers can request Fast CI explicitly. The scheduler checks `dev` every hour
 and dispatches Fast CI when the current SHA has no matching dispatch run yet.

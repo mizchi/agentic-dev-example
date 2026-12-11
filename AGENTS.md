@@ -2,7 +2,7 @@
 
 | Ref | Writer | Checks |
 | --- | --- | --- |
-| `dev` | Workers push their own small commits directly. | Optional fast CI on request or when the hourly check sees a new SHA. |
+| `dev` | Workers push their own small commits directly. | Gitleaks before every push and on the pushed range in GitHub. Optional fast CI on request or for a new hourly SHA. |
 | `main` | One human or AI orchestrator selects and promotes a batch. | Exact candidate Full CI and promotion security before promotion. Both checks also run on published commits. |
 | `release/vX.Y.Z` | The orchestrator cuts a release branch from a verified `main` SHA. | Full CI on the release branch. |
 
@@ -25,6 +25,9 @@
   `Task-Id`. Sign each commit with the worker's configured key, including
   commits recreated by rebase. The pre-push hook checks newly published `dev`
   commits against that worker's configured signing fingerprint.
+- Install Gitleaks and keep the repository hooks enabled. The pre-push hook
+  requires Gitleaks to pass for the commits being published to `dev`. GitHub
+  runs Dev secrets for every `dev` push.
 - Make one anchor commit with a unique subject per task in a batch. Use
   `git commit -S --fixup=<anchor>` for later commits in the same task. If the
   last anchor already reached `main`, start another anchor in the next batch.

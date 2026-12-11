@@ -34,6 +34,7 @@ function branchState(sha, checks) {
 function observe(path, origin) {
   const heads = remoteHeads();
   const checks = workflows(origin);
+  const devSecrets = heads.dev ? checks.latest('dev_secrets.yml', 'dev', heads.dev) : null;
   const fast = heads.dev ? checks.latest('fast.yml', 'dev', heads.dev, 'workflow_dispatch') : null;
   const full = checks.latest('full.yml', 'main', heads.main);
   const security = checks.security({ before: heads.main, candidate: heads.main }, full);
@@ -43,7 +44,7 @@ function observe(path, origin) {
   }
   const sample = {
     origin, observed_at_ms: Date.now(),
-    dev: branchState(heads.dev, [fast]),
+    dev: branchState(heads.dev, [devSecrets, fast]),
     main: branchState(heads.main, [full, security]),
   };
   appendFileSync(path, JSON.stringify(sample) + '\n');

@@ -1,5 +1,6 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { scanDevPush } from './dev_secrets.mjs';
 import { validActor } from './events.mjs';
 
 function git(args, options) {
@@ -116,26 +117,31 @@ function checkPush(actor) {
   for (const line of readFileSync(0, 'utf8').trim().split('\n')) {
     const [, head, ref, base] = line.split(' ');
     if (!ref) continue;
-    if (ref === 'refs/heads/main' || /^refs\/heads\/(?:candidate|release)\//.test(ref)) {
+    if (actor && (ref === 'refs/heads/main' || /^refs\/heads\/(?:candidate|release)\//.test(ref))) {
       throw new Error('Workers publish changes to dev. The main agent owns ' + ref);
     }
     if (ref !== 'refs/heads/dev') continue;
-    if (/^0+$/.test(base) || /^0+$/.test(head)) throw new Error('Workers update an existing dev branch');
-    git(['merge-base', '--is-ancestor', base, head]);
-    for (const revision of linearCommits(base, head)) {
-      const commit = workerCommit(revision);
-      checkMarker(commit.subject);
-      if (commit.actor !== actor) throw new Error('Agent-Id must match the pushing worker on ' + revision);
-      requireSigner(revision, actor);
+    if (actor) {
+      if (/^0+$/.test(base) || /^0+$/.test(head)) throw new Error('Workers update an existing dev branch');
+      git(['merge-base', '--is-ancestor', base, head]);
+      for (const revision of linearCommits(base, head)) {
+        const commit = workerCommit(revision);
+        checkMarker(commit.subject);
+        if (commit.actor !== actor) throw new Error('Agent-Id must match the pushing worker on ' + revision);
+        requireSigner(revision, actor);
+      }
     }
+    if (!/^0+$/.test(head)) scanDevPush(base, head);
   }
 }
 
 export function commitHook(command, args, env) {
   const { AGENT_ID: actor, AGENT_TASK: task } = env;
-  if (!actor || actor === 'main') return;
-  if (!validActor(actor)) throw new Error('Invalid AGENT_ID');
-  if (command === 'commit-msg') addWorkerTrailers(args[0], actor, task);
-  else if (command === 'pre-push') checkPush(actor);
+  const worker = actor && actor !== 'main' ? actor : null;
+  if (worker && !validActor(worker)) throw new Error('Invalid AGENT_ID');
+  if (command === 'commit-msg') {
+    if (worker) addWorkerTrailers(args[0], worker, task);
+  } else if (command === 'pre-push') checkPush(worker);
+  else if (command === 'scan-dev') scanDevPush(args[0], args[1]);
   else throw new Error('Unknown Git hook');
 }

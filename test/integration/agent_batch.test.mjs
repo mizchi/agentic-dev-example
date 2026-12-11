@@ -15,10 +15,12 @@ function fixture(t) {
   const outbox = join(root, 'outbox');
   const tools = join(root, 'tools');
   const responses = join(root, 'workflow_responses.json');
+  const scanned = join(root, 'gitleaks_calls.jsonl');
   mkdirSync(outbox);
   mkdirSync(tools);
   const env = { ...process.env, AGENT_ID: 'main', AGENT_OUTBOX: outbox,
-    TEST_WORKFLOW_RESPONSES: responses, PATH: tools + delimiter + process.env.PATH };
+    TEST_WORKFLOW_RESPONSES: responses, TEST_GITLEAKS_CALLS: scanned,
+    PATH: tools + delimiter + process.env.PATH };
 
   writeFileSync(join(tools, 'gh'), `#!/usr/bin/env node
 const assert = require('node:assert/strict');
@@ -42,6 +44,18 @@ if (args[0] === 'repo' && args[1] === 'view') {
 }
 `, { mode: 0o755 });
 
+  writeFileSync(join(tools, 'gitleaks'), `#!/usr/bin/env node
+const assert = require('node:assert/strict');
+const { appendFileSync } = require('node:fs');
+const args = process.argv.slice(2);
+assert.equal(args[0], 'git');
+assert(args.includes('--redact=100'));
+assert(args.includes('--ignore-gitleaks-allow'));
+const revisions = args.find(arg => arg.startsWith('--log-opts=')).split(' ').at(-1);
+appendFileSync(process.env.TEST_GITLEAKS_CALLS, JSON.stringify(revisions) + '\\n');
+process.exitCode = process.env.TEST_GITLEAKS_REJECT === 'yes' ? 1 : 0;
+`, { mode: 0o755 });
+
   const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trimEnd();
   function batch(command, expected = 0, name = 'scope_trial') {
     const result = spawnSync(process.execPath, [client, command, name], { cwd: root, encoding: 'utf8', env });
@@ -63,7 +77,7 @@ if (args[0] === 'repo' && args[1] === 'view') {
   git('config', 'user.email', 'batch@example.test');
   const before = commit('initial');
   git('push', '-q', 'origin', 'HEAD:main', 'HEAD:dev');
-  return { root, outbox, env, git, batch, responses, ref, commit, before };
+  return { root, outbox, env, git, batch, responses, ref, commit, before, scanned };
 }
 
 test('pins a dev candidate and promotes its exact SHA only after full CI', t => {
@@ -256,6 +270,13 @@ test('reports failing and unverified branch time and separately measures recover
   assert.equal(live.dev.sha, dev);
   assert.equal(live.dev.state, 'unchecked');
   assert.equal(live.main.state, 'failing');
+  const devSecrets = { headSha: dev, headBranch: 'dev', status: 'completed', conclusion: 'failure',
+    url: 'https://example.test/dev-secret-check' };
+  writeFileSync(responses, JSON.stringify({ 'dev_secrets.yml': devSecrets,
+    'full.yml': full, 'promotion_security.yml': [security] }));
+  const failedDev = run('observe');
+  assert.equal(failedDev.dev.state, 'failing');
+  assert.deepEqual(failedDev.dev.checks, [devSecrets.url]);
   git('push', '-q', 'origin', ':dev');
   const direct = run('observe');
   assert.equal(direct.dev, null);
@@ -287,4 +308,27 @@ test('reports failing and unverified branch time and separately measures recover
   assert.equal(report.main.longest_recovery_ms, 210_000);
   assert(report.main.open_recovery_ms >= 10_000);
   assert.equal(report.main.last_passing_sha, main);
+});
+
+test('requires a Gitleaks pass on the outgoing dev range even without an agent identity', t => {
+  const { root, env, git, ref, commit, before, scanned } = fixture(t);
+  for (const directory of ['.githooks', 'experiments']) {
+    cpSync(fileURLToPath(new URL('../../' + directory, import.meta.url)),
+      join(root, directory), { recursive: true });
+  }
+  git('config', 'core.hooksPath', '.githooks');
+  const candidate = commit('push after Gitleaks');
+  for (const actor of ['', 'main']) {
+    const push = spawnSync('git', ['push', 'origin', 'HEAD:dev'], {
+      cwd: root, encoding: 'utf8', env: { ...env, AGENT_ID: actor, TEST_GITLEAKS_REJECT: 'yes' },
+    });
+    assert.notEqual(push.status, 0);
+    assert.match(push.stderr, /Gitleaks did not pass/);
+    assert.equal(ref('dev'), before);
+  }
+  const accepted = spawnSync('git', ['push', 'origin', 'HEAD:dev'], { cwd: root, encoding: 'utf8', env });
+  assert.equal(accepted.status, 0, accepted.stderr);
+  assert.equal(ref('dev'), candidate);
+  assert.deepEqual(readFileSync(scanned, 'utf8').trim().split('\n').map(line => JSON.parse(line)),
+    Array(3).fill(before + '..' + candidate));
 });
