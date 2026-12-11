@@ -67,11 +67,11 @@ make_worker() {
   name=$1
   shift
   docker create --name "$name" --network "$run" --mount "source=$volume,target=/state" \
-    -e AGENT_OUTBOX_SSH=outbox@outbox "$worker_image" sh -ec '
+    -e PI_DURABLE_DB=/state/session.sqlite "$worker_image" sh -ec '
       chown -R root:root /root/.ssh
       chmod 700 /root/.ssh
       chmod 600 /root/.ssh/known_hosts /root/.ssh/id_ed25519
-      exec node experiments/pi_durable/worker.mjs "$@"
+      exec npm --silent run pi-worker -- outbox@outbox pi-worker "$@"
     ' sh "$@" >/dev/null
   docker cp "$scratch/ssh" "$name:/root/.ssh"
 }

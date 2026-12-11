@@ -1,6 +1,9 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { watch } from 'node:fs';
+import { constants } from 'node:os';
 import { sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { openAgentOutbox, validActor } from './events.mjs';
 
 const defaultTimeout = 15 * 60_000;
@@ -98,13 +101,20 @@ function checkCommit(outbox, actor) {
   }
 }
 
-function subscribe(outbox, actor, args) {
+function reportError(error) {
+  console.error(error.message);
+  process.exitCode ||= 1;
+}
+
+function subscribe(outbox, actor, args, onError = reportError) {
   const watchers = [];
   let paths;
-  function stop(error) {
+  function close() {
     for (const watcher of watchers) watcher.close();
-    console.error(error.message);
-    process.exitCode = 1;
+  }
+  function stop(error) {
+    close();
+    onError(error);
   }
 
   try {
@@ -137,11 +147,66 @@ function subscribe(outbox, actor, args) {
     }));
     for (const watcher of watchers) watcher.on('error', stop);
   } catch (error) {
-    stop(error);
+    close();
+    throw error;
+  }
+  return close;
+}
+
+function declare(outbox, actor, args) {
+  const timeout = args[0] === '--timeout' ? idleTimeout(args.splice(0, 2)[1]) : defaultTimeout;
+  if (actor === 'main' || !args.length || !args.every(validScope)) {
+    throw new Error('Workers declare repository-relative files or directories ending in /');
+  }
+  outbox.publish(actor, { type: 'scope_declared', paths: [...new Set(args)], idle_timeout_ms: timeout });
+}
+
+async function startWorker([destination, actor, task, ...args], env) {
+  const separator = args.indexOf('--');
+  if (!destination || !validActor(actor) || actor === 'main' || !validActor(task) ||
+      separator < 1 || !args[separator + 1]) {
+    throw new Error('Usage: npm run worker -- SSH_ALIAS ACTOR TASK [--timeout 15m] PATH... -- COMMAND [ARG ...]');
+  }
+  const index = Number(env.GIT_CONFIG_COUNT ?? 0);
+  if (!Number.isSafeInteger(index) || index < 0) throw new Error('Invalid GIT_CONFIG_COUNT');
+  const workerEnv = {
+    ...env, AGENT_OUTBOX_SSH: destination, AGENT_ID: actor, AGENT_TASK: task,
+    GIT_CONFIG_COUNT: String(index + 1),
+    ['GIT_CONFIG_KEY_' + index]: 'core.hooksPath',
+    ['GIT_CONFIG_VALUE_' + index]: fileURLToPath(new URL('../.githooks', import.meta.url)),
+  };
+  const outbox = openAgentOutbox(workerEnv);
+  declare(outbox, actor, args.slice(0, separator));
+  let close;
+  let child;
+  let watchFailure;
+  const relaySignal = signal => child?.kill(signal);
+  process.on('SIGINT', relaySignal);
+  process.on('SIGTERM', relaySignal);
+  try {
+    close = subscribe(outbox, actor, ['--worktree'], error => {
+      watchFailure = error;
+      relaySignal('SIGTERM');
+    });
+    const [command, ...commandArgs] = args.slice(separator + 1);
+    child = spawn(command, commandArgs, { env: workerEnv, stdio: 'inherit' });
+    const [status, signal] = await once(child, 'exit');
+    if (watchFailure) throw watchFailure;
+    process.exitCode = status ?? (128 + constants.signals[signal]);
+  } finally {
+    process.off('SIGINT', relaySignal);
+    process.off('SIGTERM', relaySignal);
+    close?.();
+    try {
+      outbox.publish(actor, { type: 'scope_released' });
+    } catch (error) {
+      reportError(error);
+    }
   }
 }
 
 function run([command, ...args], env) {
+  if (command === 'worker') return startWorker(args, env);
   const { AGENT_ID: actor } = env;
   const outbox = openAgentOutbox(env);
   if (command === 'watch') {
@@ -151,14 +216,9 @@ function run([command, ...args], env) {
 
   if (!validActor(actor)) throw new Error('Set AGENT_ID to your agent name');
   switch (command) {
-    case 'declare': {
-      const timeout = args[0] === '--timeout' ? idleTimeout(args.splice(0, 2)[1]) : defaultTimeout;
-      if (actor === 'main' || !args.length || !args.every(validScope)) {
-        throw new Error('Workers declare repository-relative files or directories ending in /');
-      }
-      outbox.publish(actor, { type: 'scope_declared', paths: [...new Set(args)], idle_timeout_ms: timeout });
+    case 'declare':
+      declare(outbox, actor, args);
       break;
-    }
     case 'activity': {
       const claim = activeScopes(outbox).get(actor);
       if (args.length || !claim) throw new Error('Activity requires an active scope. Declare it again if expired.');
@@ -183,13 +243,12 @@ function run([command, ...args], env) {
       break;
     }
     default:
-      throw new Error('Usage: agent_events.mjs declare [--timeout 15m] PATH... | activity | release | watch | check-commit | repair ...');
+      throw new Error('Usage: agent_events.mjs worker ... | declare [--timeout 15m] PATH... | activity | release | watch | check-commit | repair ...');
   }
 }
 
 try {
-  run(process.argv.slice(2), process.env);
+  await run(process.argv.slice(2), process.env);
 } catch (error) {
-  console.error(error.message);
-  process.exitCode = 1;
+  reportError(error);
 }

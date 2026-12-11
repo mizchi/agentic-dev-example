@@ -1,6 +1,8 @@
 **
+!package.json
 !experiments/install_outbox.sh
 !experiments/outbox_client.mjs
 !experiments/pi_durable/package.json
 !experiments/pi_durable/package-lock.json
+!experiments/pi_durable/start.mjs
 !experiments/pi_durable/worker.mjs

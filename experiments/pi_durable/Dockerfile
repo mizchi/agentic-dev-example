@@ -14,9 +14,10 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends openssh-client \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /sample
-COPY experiments/pi_durable/package*.json ./experiments/pi_durable/
-RUN npm ci --ignore-scripts --no-audit --no-fund --cache /tmp/npm --prefix experiments/pi_durable \
+COPY experiments/pi_durable/package*.json experiments/pi_durable/start.mjs ./experiments/pi_durable/
+RUN npm_config_cache=/tmp/npm node experiments/pi_durable/start.mjs --install \
     && rm -rf /tmp/npm
 COPY --from=download /usr/local/bin/outbox /usr/local/bin/outbox
+COPY package.json ./
 COPY experiments/outbox_client.mjs ./experiments/
 COPY experiments/pi_durable/worker.mjs ./experiments/pi_durable/

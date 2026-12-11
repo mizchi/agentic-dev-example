@@ -5,7 +5,9 @@
     "node": "24.x"
   },
   "scripts": {
-    "lint": "node --check src/cli.mjs && node --check src/format.mjs && node --check src/render.mjs && node --check experiments/agent_outbox.mjs && node --check experiments/agent_events.mjs && node --check experiments/events.mjs && node --check experiments/agent_batch.mjs && node --check experiments/agent_commit_hook.mjs && node --check experiments/agent_commits.mjs && node --check experiments/github_runs.mjs && node --check experiments/agent_health.mjs && node --check experiments/dev_secrets.mjs && node --check experiments/outbox_client.mjs",
+    "worker": "node experiments/agent_events.mjs worker",
+    "pi-worker": "node experiments/pi_durable/start.mjs",
+    "lint": "node --check src/cli.mjs && node --check src/format.mjs && node --check src/render.mjs && node --check experiments/agent_outbox.mjs && node --check experiments/agent_events.mjs && node --check experiments/events.mjs && node --check experiments/agent_batch.mjs && node --check experiments/agent_commit_hook.mjs && node --check experiments/agent_commits.mjs && node --check experiments/github_runs.mjs && node --check experiments/agent_health.mjs && node --check experiments/dev_secrets.mjs && node --check experiments/outbox_client.mjs && node --check experiments/pi_durable/start.mjs",
     "test:unit": "node --test \"test/unit/*.test.mjs\"",
     "test:integration": "node --test \"test/integration/*.test.mjs\"",
     "check:fast": "npm run lint && npm run test:unit",

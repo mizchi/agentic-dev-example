@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -49,6 +49,7 @@ exec "$OUTBOX_TEST_BIN" serve "$OUTBOX_TEST_DIRECTORY" formatter scope_declared 
   return {
     outbox,
     worktree,
+    options,
     git: (args, actor = 'formatter') => run('git', args, actor),
     event: (actor, ...args) => run(process.execPath, [client, ...args], actor),
     subscriber(...args) {
@@ -64,6 +65,32 @@ exec "$OUTBOX_TEST_BIN" serve "$OUTBOX_TEST_DIRECTORY" formatter scope_declared 
   };
 }
 
+test('one worker command declares scope, runs the agent with hooks, and releases on exit', t => {
+  const { outbox, git, options, worktree } = fixture(t, true);
+  git(['init', '-q']);
+  cpSync(fileURLToPath(new URL('../../package.json', import.meta.url)), join(worktree, 'package.json'));
+  cpSync(fileURLToPath(new URL('../../experiments', import.meta.url)),
+    join(worktree, 'experiments'), { recursive: true, filter: path => basename(path) !== 'node_modules' });
+  writeFileSync(join(worktree, 'shared.mjs'), 'export const value = 1;\n');
+  const result = spawnSync('npm', [
+    '--silent', 'run', 'worker', '--', 'outbox.test', 'formatter', 'parse_fix', 'shared.mjs', '--',
+    process.execPath, '--input-type=module', '-e', `
+      import assert from 'node:assert/strict';
+      import { execFileSync } from 'node:child_process';
+      assert.equal(process.env.AGENT_ID, 'formatter');
+      assert.equal(process.env.AGENT_TASK, 'parse_fix');
+      const hooks = execFileSync('git', ['config', '--get', 'core.hooksPath'], { encoding: 'utf8' });
+      assert.match(hooks, /\\.githooks/);
+      process.exitCode = 7;
+    `,
+  ], { ...options('formatter'), encoding: 'utf8', timeout: 10_000 });
+  assert.equal(result.status, 7, result.error?.message ?? result.stderr);
+  const lines = readFileSync(join(outbox, 'agent-formatter.jsonl'), 'utf8').trimEnd().split('\n');
+  const events = lines.map(line => JSON.parse(line));
+  assert.deepEqual(events.map(event => event.type), ['scope_declared', 'scope_released']);
+  assert.deepEqual(events[0].paths, ['shared.mjs']);
+});
+
 test('warns at commit time about staged peer paths and overlapping declarations', t => {
   const { worktree, git, event } = fixture(t);
   git(['init', '-q']);
@@ -71,7 +98,7 @@ test('warns at commit time about staged peer paths and overlapping declarations'
   git(['config', 'user.email', 'hook@example.test']);
   git(['config', 'core.hooksPath', hooks]);
   cpSync(fileURLToPath(new URL('../../experiments', import.meta.url)),
-    join(worktree, 'experiments'), { recursive: true });
+    join(worktree, 'experiments'), { recursive: true, filter: path => basename(path) !== 'node_modules' });
 
   event('formatter', 'declare', 'src/', 'docs/');
   event('renderer', 'declare', 'src/peer file.mjs');

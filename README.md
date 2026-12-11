@@ -190,21 +190,19 @@ worker 側の SSH 設定では、例えば `team-outbox` にホスト、ログ�
 専用鍵（`IdentityFile` と `IdentitiesOnly yes`）を指定します。起動前にホスト鍵を確認します。
 
 ```sh
-export AGENT_OUTBOX_SSH=team-outbox
-export AGENT_ID=exe-worker-1
-printf '%s\n' '{"op":"snapshot"}' | "${OUTBOX_BIN:-outbox}" ssh "$AGENT_OUTBOX_SSH"
-node experiments/agent_events.mjs declare src/
-node experiments/agent_events.mjs watch --worktree
+npm run worker -- team-outbox exe-worker-1 parser src/ -- codex
 ```
 
-For exe.dev, SSH into an existing VM and run the same commands in the
-checkout. The snapshot is a connection test and only needs `outbox` and
-OpenSSH. The repository hooks and agent commands use the Node.js setup above.
-[exe.dev SSH destinations](https://exe.dev/docs/api).
+Run this from the checkout on an existing exe.dev VM. The command declares
+`src/` for task `parser`, watches the worktree and notifications, enables the
+repository hooks for the agent process, and releases the scope when it exits.
+Replace `codex` with the agent command and arguments you use.
+[exe.dev SSH destinations](https://exe.dev/docs/api)
 
-exe.dev では既存 VM に SSH で入り、チェックアウトで同じコマンドを実行します。
-接続確認の `snapshot` は `outbox` と OpenSSH だけで動きます。リポジトリの
-フックとエージェント用 CLI は前述の Node.js 環境を使います。
+exe.dev では既存 VM のチェックアウトでこの一行を実行します。タスク `parser` の
+担当範囲を `src/` として宣言し、変更と通知を購読します。エージェントには
+Git フック用の設定を渡し、終了時に担当範囲を解放します。`codex` は使う
+エージェントのコマンドに差し替えられます。
 
 The key selects the writer and the event types it may publish. The outbox
 host stamps each event and evaluates the time used by scope expiry. Restarting

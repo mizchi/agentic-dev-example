@@ -33,11 +33,14 @@ The smoke test also reads the journal with the OpenSSH CLI directly.
 
 You can run the Pi worker on a normal host or an exe.dev VM through the
 [same SSH setup](../../README.md#remote-workers--リモート-worker). Give the
-worker's key permission to publish `worker_received` and keep its SQLite file
-on persistent storage. The worker handles one targeted repair per run.
+worker's key permission to publish `worker_received`.
 
 ```sh
-npm ci --ignore-scripts --prefix experiments/pi_durable
-AGENT_OUTBOX_SSH=team-outbox AGENT_ID=pi-worker PI_DURABLE_DB="$HOME/pi-session.sqlite" \
-  node experiments/pi_durable/worker.mjs
+npm run pi-worker -- team-outbox
 ```
+
+The launcher installs dependencies on first use and when the lockfile changes.
+It handles one targeted repair per run. The default actor is `pi-worker`.
+Pass an actor after the SSH alias to use a different key identity. The SQLite
+file defaults to `$XDG_STATE_HOME/agentic-dev-example/<actor>.sqlite` or
+`~/.local/state/agentic-dev-example/<actor>.sqlite`. Set `PI_DURABLE_DB` to choose another path.
