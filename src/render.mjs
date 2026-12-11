@@ -1,3 +1,3 @@
 export function renderGreeting(greeting, options) {
-  return greeting;
+  return options.json === true ? JSON.stringify({ greeting }) : greeting;
 }
