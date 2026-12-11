@@ -72,7 +72,8 @@
   rebase unpublished work onto `dev`.
   The batch command records the event and timing after confirming the remote.
   Run `agent_outbox.mjs` with `--relay-only` when using the batch command.
-- Cut each `release/vX.Y.Z` from a specific `main` SHA that passed `Full CI` on `main`.
+- Cut each `release/vX.Y.Z` from a specific `main` SHA that passed Full CI and
+  promotion security on `main`.
 - Monitor the current branch SHAs with `agent_health.mjs watch`. On direct
   `main`, respond to a confirmed failure promptly and use the report's last
   passing SHA as the recovery reference. Verify each recovery commit.

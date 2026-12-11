@@ -19,7 +19,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/dev" --jq .object.sha)
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/heads/dev" \
+            --jq 'map(select(.ref == "refs/heads/dev")) | .[0].object.sha // empty')
+          if [[ -z "$sha" ]]; then
+            printf 'No dev branch to check.\n'
+            exit 0
+          fi
           previous=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow fast.yml \
             --branch dev --commit "$sha" --event workflow_dispatch --limit 1 \
             --json databaseId --jq '.[0].databaseId // empty')

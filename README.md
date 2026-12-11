@@ -196,10 +196,12 @@ SSH 署名を使う場合は、各チェックアウトに `gpg.format=ssh`、
 
 Workers can request Fast CI explicitly. The scheduler checks `dev` every hour
 and dispatches Fast CI when the current SHA has no matching dispatch run yet.
+On a repository with direct `main` and no `dev` branch, it skips this check.
 Full CI and promotion security remain the promotion gates.
 
 エージェントは必要なときに簡易 CI を起動できます。毎時のジョブは現在の
-`dev` SHA に対応する実行がまだない場合だけ起動します。昇格の条件は候補の
+`dev` SHA に対応する実行がまだない場合だけ起動します。`dev` がない構成では
+このジョブをスキップします。昇格の条件は候補の
 完全 CI とセキュリティ検査です。
 
 ```sh
