@@ -88,9 +88,14 @@ candidate SHA, and reason. Once both promotion checks pass and the SHA reaches
 
 ## Try it / 実行手順
 
-With Node.js 24 and npm / Node.js 24 と npm で実行します。
+Use Node.js 24, npm, and the pinned [`mizchi/outbox` binary](https://github.com/mizchi/outbox/releases/tag/v0.1.0).
+
+Node.js 24、npm と、バージョンを固定した `mizchi/outbox` バイナリを使います。
 
 ```sh
+mkdir -p "$HOME/.local/bin"
+sh experiments/install_outbox.sh "$HOME/.local/bin/outbox"
+export OUTBOX_BIN="$HOME/.local/bin/outbox"
 npm run check:full
 node src/cli.mjs --upper --json Ada
 ```
@@ -165,16 +170,16 @@ AGENT_ID=main node experiments/agent_events.mjs repair \
 Keep the JSONL journals on the orchestrator host. A worker on another machine,
 such as an exe.dev VM, uses the same CLI and hooks through SSH. Register a
 dedicated worker public key in the outbox host's `authorized_keys` with a forced
-command. Use the absolute Node.js binary, server checkout and outbox paths.
-The server checkout and authorization settings are managed by the orchestrator.
+command. Use absolute paths for the installed `outbox` binary and the journal.
+The orchestrator manages the binary and authorization settings.
 
 JSONL はオーケストレーターのホストに置きます。exe.dev など別のマシンの worker も
 SSH 経由で同じ CLI とフックを使えます。outbox ホストの `authorized_keys` に
-worker 専用の公開鍵と強制コマンドを設定します。Node.js、サーバーの checkout、outbox は
-絶対パスで指定し、checkout と認可設定はオーケストレーターが管理します。
+worker 専用の公開鍵と強制コマンドを設定します。バイナリとジャーナルは絶対パスで
+指定し、バイナリと認可設定はオーケストレーターが管理します。
 
 ```text
-restrict,command="/usr/bin/node /srv/workflow/lib/outbox/serve.mjs /srv/outbox exe-worker-1 scope_declared scope_activity scope_released" ssh-ed25519 WORKER_PUBLIC_KEY
+restrict,command="/usr/local/bin/outbox serve /srv/outbox exe-worker-1 scope_declared scope_activity scope_released" ssh-ed25519 WORKER_PUBLIC_KEY
 ```
 
 On the worker, configure an SSH alias such as `team-outbox` with the outbox
@@ -194,12 +199,16 @@ node experiments/agent_events.mjs watch --worktree
 The key selects the writer and the event types it may publish. The outbox
 host stamps each event and evaluates the time used by scope expiry. Restarting
 a subscription replays the journal, so consumers that resume should keep track
-of event IDs. See the [reusable outbox API](lib/outbox/README.md).
+of event IDs. See the [outbox protocol](https://github.com/mizchi/outbox#protocol-and-storage).
+When migrating, stop the old publishers, keep the journal directory, and
+update the SSH forced commands to use the new binary.
 
 書き込み元と発行可能なイベント種別は公開鍵の設定で決まります。イベントの時刻と
 範囲の期限判定には outbox ホストの時計を使います。購読を再起動すると履歴が再送
 されるため、処理を再開する側はイベント ID を記録して重複を判別できます。
-[汎用 outbox の API](lib/outbox/README.md)も参照してください。
+移行時は旧 publisher を停止し、既存のディレクトリを使い続けた上で、
+SSH の強制コマンドを新しいバイナリに差し替えます。
+[outbox のプロトコル](https://github.com/mizchi/outbox#protocol-and-storage)も参照してください。
 
 ## Signed task history / タスク単位の署名付き履歴
 

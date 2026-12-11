@@ -17,4 +17,8 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
+      - name: Install pinned outbox
+        run: |
+          sh experiments/install_outbox.sh "$RUNNER_TEMP/outbox"
+          printf 'OUTBOX_BIN=%s/outbox\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
       - run: npm run check:full

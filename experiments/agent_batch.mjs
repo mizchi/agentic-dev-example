@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { devCheckpoint, linearCommits, requireSigner, taskGroups, workerCommit } from './agent_commits.mjs';
-import { openLocalOutbox } from '../lib/outbox/local.mjs';
+import { openLocalOutbox } from './outbox_client.mjs';
 import { passed, workflows } from './github_runs.mjs';
 
 const devRef = 'refs/heads/dev';

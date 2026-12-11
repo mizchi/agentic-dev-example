@@ -2,15 +2,12 @@ import { execFileSync, spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { createInterface } from 'node:readline';
 
-export function openSshOutbox(destination) {
-  if (!/^(?:[a-zA-Z0-9_][a-zA-Z0-9_.-]*@)?[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(destination)) {
-    throw new Error('Expected an SSH hostname or config alias for the outbox');
-  }
-  const args = ['-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5',
-    '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=2', '--', destination];
+function connect(mode, target) {
+  const binary = process.env.OUTBOX_BIN || 'outbox';
+  const args = [mode, target];
 
   function request(operation) {
-    const response = execFileSync('ssh', args, {
+    const response = execFileSync(binary, args, {
       input: JSON.stringify(operation) + '\n',
       encoding: 'utf8',
       stdio: ['pipe', 'pipe', 'inherit'],
@@ -25,14 +22,16 @@ export function openSshOutbox(destination) {
     snapshot: () => request({ op: 'snapshot' }),
     watch(receive) {
       const subscription = new EventEmitter();
-      const child = spawn('ssh', args, { stdio: ['pipe', 'pipe', 'inherit'] });
+      const child = spawn(binary, args, { stdio: ['pipe', 'pipe', 'inherit'] });
       const lines = createInterface({ input: child.stdout });
       let closed = false;
       subscription.close = () => {
         if (closed) return;
         closed = true;
         lines.close();
-        child.kill();
+        child.stdin.end();
+        const timer = setTimeout(() => child.kill(), 1_000).unref();
+        child.once('close', () => clearTimeout(timer));
       };
       function fail(error) {
         if (closed) return;
@@ -42,7 +41,7 @@ export function openSshOutbox(destination) {
       child.on('error', fail);
       child.stdin.on('error', fail);
       child.on('close', (code, signal) => {
-        fail(new Error(`Outbox SSH subscription ended (${signal ?? code})`));
+        fail(new Error(`Outbox subscription ended (${signal ?? code})`));
       });
       lines.on('line', line => {
         try {
@@ -51,9 +50,11 @@ export function openSshOutbox(destination) {
           fail(error);
         }
       });
-      // The open input stream ties the server's watcher to this SSH session.
       child.stdin.write(JSON.stringify({ op: 'watch' }) + '\n');
       return subscription;
     },
   };
 }
+
+export const openLocalOutbox = directory => connect('local', directory);
+export const openSshOutbox = destination => connect('ssh', destination);

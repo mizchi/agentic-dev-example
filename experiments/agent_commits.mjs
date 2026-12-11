@@ -1,6 +1,6 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { validActor } from '../lib/outbox/local.mjs';
+import { validActor } from './events.mjs';
 import { scanDevPush } from './dev_secrets.mjs';
 
 function git(args, options) {

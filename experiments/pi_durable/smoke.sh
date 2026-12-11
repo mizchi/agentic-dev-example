@@ -52,7 +52,7 @@ wait_for docker exec "$server" test -s /run/keys/host.pub
 
 mkdir -m 700 "$scratch/ssh"
 ssh-keygen -q -t ed25519 -N '' -f "$scratch/ssh/identity"
-printf 'restrict,command="/usr/local/bin/node /sample/lib/outbox/serve.mjs /run/outbox pi-worker worker_received" ' > "$scratch/authorized_keys"
+printf 'restrict,command="/usr/local/bin/outbox serve /run/outbox pi-worker worker_received" ' > "$scratch/authorized_keys"
 cat "$scratch/ssh/identity.pub" >> "$scratch/authorized_keys"
 docker cp "$scratch/authorized_keys" "$server:/run/keys/authorized_keys"
 docker exec "$server" chown root:root /run/keys/authorized_keys
@@ -83,7 +83,7 @@ make_worker() {
 
 publish() {
   docker exec --user node "$server" node --input-type=module -e '
-    import { openLocalOutbox } from "./lib/outbox/local.mjs";
+    import { openLocalOutbox } from "./experiments/outbox_client.mjs";
     openLocalOutbox("/run/outbox").publish("main", { type: process.argv[1], target: "pi-worker" });
   ' "$1"
 }
@@ -114,7 +114,7 @@ second=$(docker start -a "$replay" | rg '^STORED ')
 test "$second" = "$first"
 docker exec --user node "$server" node --input-type=module -e '
   import assert from "node:assert/strict";
-  import { openLocalOutbox } from "./lib/outbox/local.mjs";
+  import { openLocalOutbox } from "./experiments/outbox_client.mjs";
   const { events } = openLocalOutbox("/run/outbox").snapshot();
   const receipts = events.filter(event => event.type === "worker_received");
   assert.equal(receipts.length, 1);

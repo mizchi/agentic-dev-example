@@ -9,8 +9,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
 const client = fileURLToPath(new URL('../../experiments/agent_events.mjs', import.meta.url));
-const server = fileURLToPath(new URL('../../lib/outbox/serve.mjs', import.meta.url));
 const hooks = fileURLToPath(new URL('../../.githooks', import.meta.url));
+const binary = process.env.OUTBOX_BIN || 'outbox';
 
 function fixture(t, remote = false) {
   const root = mkdtempSync(join(tmpdir(), 'agent-events-'));
@@ -21,7 +21,7 @@ function fixture(t, remote = false) {
   mkdirSync(worktree);
   if (remote) {
     writeFileSync(join(root, 'ssh'), `#!/bin/sh
-exec "$OUTBOX_TEST_NODE" "$OUTBOX_TEST_SERVER" "$OUTBOX_TEST_DIRECTORY" formatter scope_declared scope_activity scope_released
+exec "$OUTBOX_TEST_BIN" serve "$OUTBOX_TEST_DIRECTORY" formatter scope_declared scope_activity scope_released
 `, { mode: 0o700 });
   }
 
@@ -32,8 +32,7 @@ exec "$OUTBOX_TEST_NODE" "$OUTBOX_TEST_SERVER" "$OUTBOX_TEST_DIRECTORY" formatte
       delete env.AGENT_OUTBOX;
       Object.assign(env, {
         AGENT_OUTBOX_SSH: 'outbox.test',
-        OUTBOX_TEST_NODE: process.execPath,
-        OUTBOX_TEST_SERVER: server,
+        OUTBOX_TEST_BIN: binary,
         OUTBOX_TEST_DIRECTORY: outbox,
         PATH: root + ':' + process.env.PATH,
       });
@@ -73,8 +72,6 @@ test('warns at commit time about staged peer paths and overlapping declarations'
   git(['config', 'core.hooksPath', hooks]);
   cpSync(fileURLToPath(new URL('../../experiments', import.meta.url)),
     join(worktree, 'experiments'), { recursive: true });
-  cpSync(fileURLToPath(new URL('../../lib/outbox', import.meta.url)),
-    join(worktree, 'lib/outbox'), { recursive: true });
 
   event('formatter', 'declare', 'src/', 'docs/');
   event('renderer', 'declare', 'src/peer file.mjs');
@@ -127,7 +124,7 @@ test('uses a remote outbox for replay, live notices, and staged overlap checks',
 test('the outbox server binds the actor and permitted event types to the key configuration', t => {
   const { outbox } = fixture(t);
   function request(body) {
-    return spawnSync(process.execPath, [server, outbox, 'builder', 'build_finished'], {
+    return spawnSync(binary, ['serve', outbox, 'builder', 'build_finished'], {
       input: JSON.stringify(body) + '\n', encoding: 'utf8',
     });
   }

@@ -8,7 +8,9 @@ sh experiments/pi_durable/smoke.sh
 ```
 
 The script creates an internal Docker network and starts two containers.
-The outbox container hosts the JSONL journal and OpenSSH. The worker container
+The outbox container hosts the JSONL journal and OpenSSH. The image installs the
+pinned [`mizchi/outbox` binary](https://github.com/mizchi/outbox/releases/tag/v0.1.0).
+The worker container
 receives a targeted repair request using the existing SSH adapter. It writes
 an entry to a Pi Durable conversation with the event ID as `requestId`.
 Pi Durable saves its SQLite database on a volume used only by the worker.
@@ -27,5 +29,5 @@ GitHub access are needed at runtime.
 The network and containers share no files. A remote execution environment can
 use the same protocol if it can reach an SSH endpoint and load a dedicated
 key and pinned host key. The wire protocol also works with a non-Node client
-that can exchange JSON lines over SSH. See the [outbox protocol](../../lib/outbox/README.md).
+that can exchange JSON lines over SSH. See the [outbox protocol](https://github.com/mizchi/outbox#protocol-and-storage).
 The smoke test also reads the journal with the OpenSSH CLI directly.

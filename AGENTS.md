@@ -85,6 +85,9 @@
 ## Sample
 
 Node.js 24 with npm. `npm run check:fast` runs syntax lint and unit tests.
-`npm run check:full` adds tests against the CLI. The sample has zero package dependencies.
+`npm run check:full` adds tests against the CLI and requires the
+[`mizchi/outbox` binary](https://github.com/mizchi/outbox). Install it with
+`sh experiments/install_outbox.sh PATH` and put it on `PATH` as `outbox` or set
+`OUTBOX_BIN` to its installed path.
 
 The [README](README.md#shared-outbox) shows the event commands and hook setup.

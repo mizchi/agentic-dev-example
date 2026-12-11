@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { createInterface } from 'node:readline';
-import { openLocalOutbox } from '../lib/outbox/local.mjs';
+import { openLocalOutbox } from './outbox_client.mjs';
 
 const [outboxPath, mode, ...extra] = process.argv.slice(2);
 assert(outboxPath && !extra.length && (mode === undefined || mode === '--relay-only'),

@@ -4,7 +4,7 @@ import { BACKGROUND_CONTEXT as context } from '@earendil-works/chord/context';
 import { createModels } from '@earendil-works/pi-ai/models';
 import { createRegistry, Harness } from '@earendil-works/pi-durable';
 import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node';
-import { openSshOutbox } from '../../lib/outbox/ssh.mjs';
+import { openSshOutbox } from '../outbox_client.mjs';
 
 const actor = 'pi-worker';
 const kind = 'outbox.repair_requested';
