@@ -80,7 +80,7 @@ The CLI prints `{"greeting":"HELLO, ADA!"}`.
 
 ### Remote workers
 
-See the [remote worker setup](docs/with_outbox.md#remote-workers--リモート-worker)
+See the [remote worker setup](docs/with_outbox.md#remote-workers)
 for the one-command launcher, SSH keys, and exe.dev setup.
 
 ## Signed task history
@@ -123,7 +123,7 @@ gh workflow run fast.yml --ref dev
 
 ## Promote a batch
 
-Follow the [outbox batch commands](docs/with_outbox.md#promote-a-batch--バッチの昇格)
+Follow the [outbox batch commands](docs/with_outbox.md#promote-a-batch)
 or the [manual GitHub checks](docs/without_outbox.md#promote-the-verified-candidate).
 
 ## Promotion security
@@ -156,4 +156,4 @@ observation have their own totals.
 
 ## Live agent demo
 
-See the [Codex and Claude Code relay](docs/with_outbox.md#live-agent-demo--実エージェントでの実演).
+See the [Codex and Claude Code relay](docs/with_outbox.md#live-agent-demo).

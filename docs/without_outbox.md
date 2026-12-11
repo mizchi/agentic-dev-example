@@ -1,11 +1,10 @@
-# Without outbox / outbox を使わない例
+# Without outbox
+
+[日本語](without_outbox_ja.md)
 
 Use Git and GitHub Actions for `dev → candidate → main`. Agree on each worker's
 file scope before editing in the team's existing chat or issue. Use that same
 channel for repair requests and promotion notices.
-
-Git と GitHub Actions で `dev → candidate → main` を回す例です。担当範囲の
-合意、修正依頼、昇格済み SHA の共有には、既存のチャットや Issue を使います。
 
 ## Publish a worker change
 

@@ -11,9 +11,9 @@
 
 [エージェント向け規約](AGENTS.md) · [実演記事](article.md)
 
-- [運用例](docs/README.md)
-- [outbox を使う例](docs/with_outbox.md)
-- [outbox を使わない例](docs/without_outbox.md)
+- [運用例](docs/README_ja.md)
+- [outbox を使う例](docs/with_outbox_ja.md)
+- [outbox を使わない例](docs/without_outbox_ja.md)
 
 ## 運用パターン
 
@@ -79,7 +79,7 @@ CLI の出力は `{"greeting":"HELLO, ADA!"}` です。
 ### リモート worker
 
 1コマンドでの起動、SSH 鍵、exe.dev の設定は
-[リモート worker の手順](docs/with_outbox.md#remote-workers--リモート-worker)を参照してください。
+[リモート worker の手順](docs/with_outbox_ja.md#リモート-worker)を参照してください。
 
 ## タスク単位の署名付き履歴
 
@@ -120,8 +120,8 @@ gh workflow run fast.yml --ref dev
 
 ## バッチの昇格
 
-[outbox を使う昇格手順](docs/with_outbox.md#promote-a-batch--バッチの昇格)と
-[GitHub で確認して手動で昇格する手順](docs/without_outbox.md#promote-the-verified-candidate)を用意しています。
+[outbox を使う昇格手順](docs/with_outbox_ja.md#バッチの昇格)と
+[GitHub で確認して手動で昇格する手順](docs/without_outbox_ja.md#検証済みの候補を昇格する)を用意しています。
 
 ## 昇格前のセキュリティ検査
 
@@ -149,4 +149,4 @@ node experiments/agent_health.mjs report 24 120
 
 ## 実エージェントでの実演
 
-[Codex と Claude Code の実演手順](docs/with_outbox.md#live-agent-demo--実エージェントでの実演)を参照してください。
+[Codex と Claude Code の実演手順](docs/with_outbox_ja.md#実エージェントでの実演)を参照してください。

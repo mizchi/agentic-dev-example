@@ -32,7 +32,7 @@ that can exchange JSON lines over SSH. See the [outbox protocol](https://github.
 The smoke test also reads the journal with the OpenSSH CLI directly.
 
 You can run the Pi worker on a normal host or an exe.dev VM through the
-[same SSH setup](../../docs/with_outbox.md#remote-workers--リモート-worker). Give the
+[same SSH setup](../../docs/with_outbox.md#remote-workers). Give the
 worker's key permission to publish `worker_received`.
 
 ```sh
