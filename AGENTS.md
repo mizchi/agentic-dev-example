@@ -3,7 +3,7 @@
 | Ref | Writer | Checks |
 | --- | --- | --- |
 | `dev` | Workers push their own small commits directly. | Optional fast CI on request or when the hourly check sees a new SHA. |
-| `main` | One human or AI orchestrator selects and promotes a batch. | Full CI on the candidate SHA before promotion and again on the published ref. |
+| `main` | One human or AI orchestrator selects and promotes a batch. | Exact candidate Full CI and promotion security before promotion. Both checks also run on published commits. |
 | `release/vX.Y.Z` | The orchestrator cuts a release branch from a verified `main` SHA. | Full CI on the release branch. |
 
 ## Workers
@@ -55,8 +55,9 @@
   the task commits with the orchestrator key, checks the resulting tree against
   the pinned `dev` SHA, and records the `Dev-Through` checkpoint. `stage BATCH`
   provides the original direct path for prototype history and maintenance.
-  Use `status BATCH` to inspect Full CI on the candidate SHA and `promote BATCH`
-  when the reviewed candidate is ready. Use a new batch name for a new candidate.
+  Use `status BATCH` to inspect Full CI and promotion security for the exact
+  candidate SHA. Run `promote BATCH` when both pass and the reviewed candidate
+  is ready. Use a new batch name for a new candidate.
 - Push the chosen SHA to `candidate/<batch>` to run `Full CI`. Inspect the exact SHA, branch and workflow result. On failure, assign a scoped fix and a regression test. Publish the fix to `dev` through the worker protocol, then select and verify a fresh candidate.
 - When a candidate fails a check the worker has not addressed, or the batch
   diverges from its intended behavior, publish `repair_requested`. Name the
@@ -72,6 +73,9 @@
   The batch command records the event and timing after confirming the remote.
   Run `agent_outbox.mjs` with `--relay-only` when using the batch command.
 - Cut each `release/vX.Y.Z` from a specific `main` SHA that passed `Full CI` on `main`.
+- Monitor the current branch SHAs with `agent_health.mjs watch`. On direct
+  `main`, respond to a confirmed failure promptly and use the report's last
+  passing SHA as the recovery reference. Verify each recovery commit.
 
 ## Sample
 

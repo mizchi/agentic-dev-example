@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const client = fileURLToPath(new URL('../../experiments/agent_batch.mjs', import.meta.url));
+const health = fileURLToPath(new URL('../../experiments/agent_health.mjs', import.meta.url));
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'agent-batch-'));
@@ -235,4 +236,55 @@ test('checks signed worker pushes and squashes two consecutive dev batches', t =
   assert.equal(ref('candidate/order_conflict'), '');
   assert.equal(ref('main'), next.candidate);
   assert.equal(ref('dev'), dependent);
+});
+
+test('reports failing and unverified branch time and separately measures recovery', t => {
+  const { root, outbox, env, git, ref, responses, commit } = fixture(t);
+  const main = ref('main');
+  const dev = commit('advance dev');
+  git('push', '-q', 'origin', 'HEAD:dev');
+  const origin = git('remote', 'get-url', 'origin');
+  const full = { headSha: main, headBranch: 'main', status: 'completed', conclusion: 'success',
+    databaseId: 42, attempt: 1, url: 'https://example.test/main' };
+  const security = { headSha: main, displayTitle: 'Security 42.1 @ ' + main,
+    status: 'completed', conclusion: 'failure', url: 'https://example.test/security' };
+  writeFileSync(responses, JSON.stringify({ 'full.yml': full, 'promotion_security.yml': [security] }));
+  const run = (...args) => JSON.parse(execFileSync(process.execPath, [health, ...args], {
+    cwd: root, encoding: 'utf8', env,
+  }));
+  const live = run('observe');
+  assert.equal(live.dev.sha, dev);
+  assert.equal(live.dev.state, 'unchecked');
+  assert.equal(live.main.state, 'failing');
+  git('push', '-q', 'origin', ':dev');
+  const direct = run('observe');
+  assert.equal(direct.dev, null);
+  assert.equal(direct.main.state, 'failing');
+
+  const journal = join(outbox, 'health.jsonl');
+  const now = Date.now();
+  const ticks = [
+    [300, 'failing', 'passing'],
+    [240, 'unchecked', 'failing'],
+    [180, 'passing', 'unchecked'],
+    [60, null, 'failing'],
+    [30, null, 'passing'],
+    [10, null, 'failing'],
+  ];
+  writeFileSync(journal, '');
+  for (const [seconds, devState, mainState] of ticks) {
+    appendFileSync(journal, JSON.stringify({ origin, observed_at_ms: now - seconds * 1000,
+      dev: devState ? { sha: dev, state: devState } : null, main: { sha: main, state: mainState } }) + '\n');
+  }
+  const report = run('report', '1', '90');
+  assert.equal(report.dev.failing_ms, 60_000);
+  assert.equal(report.dev.unchecked_ms, 60_000);
+  assert.equal(report.dev.passing_ms, 90_000);
+  assert.equal(report.dev.unobserved_ms, 3_390_000);
+  assert.equal(report.dev.recovered_incidents, 1);
+  assert.equal(report.dev.longest_recovery_ms, 120_000);
+  assert.equal(report.main.recovered_incidents, 1);
+  assert.equal(report.main.longest_recovery_ms, 210_000);
+  assert(report.main.open_recovery_ms >= 10_000);
+  assert.equal(report.main.last_passing_sha, main);
 });

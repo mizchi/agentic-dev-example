@@ -16,6 +16,26 @@ preserves the direct-push, promotion, and shared-outbox demo.
 
 [Agent instructions / エージェント向け規約](AGENTS.md) · [Japanese walkthrough / 実演記事](article.md)
 
+## Operating patterns / 運用パターン
+
+| Flow / 流れ | Use / 用途 |
+| --- | --- |
+| `dev → candidate → main` | Agents integrate in parallel. A human or AI promotes verified batches. / エージェントが並行作業し、親が検証済みの候補を昇格。 |
+| Direct `main` / `main` 直 push | Prototypes and personal libraries with little expected divergence. Full CI and security run after each push. / プロトタイプや乖離の少ない個人ライブラリ。push 後に完全 CI とセキュリティ検査。 |
+
+Verified `main` can feed different delivery paths. The demo includes branch
+checks and leaves each project's deployment and publishing commands to its
+environment.
+
+検証済みの `main` から、プロジェクトに応じた配信経路を選べます。このデモは
+ブランチの検査までを実装しています。
+
+| From `main` / `main` から | Typical use / よくある用途 |
+| --- | --- |
+| `release/vX.Y.Z` | Library or CLI version delivery / ライブラリや CLI のバージョン配布 |
+| `production` | Web application deployment from a verified main SHA / 検証済み SHA の Web アプリ本番配信 |
+| `release/hotfix-*` | Urgent patch cut from the affected release baseline, with the fix propagated to main / 対象リリースから緊急修正を切り、修正を main にも反映 |
+
 ## Shared outbox
 
 ```mermaid
@@ -25,7 +45,7 @@ flowchart TD
   H["Git hooks / 担当範囲・署名のフック"]
   D["dev · Optional fast CI / 任意の簡易 CI"]
   P["Orchestrator / 親セッション"]
-  C["Candidate · Full CI / 候補の完全 CI"]
+  C["Candidate · Full CI and security / 候補の完全 CI とセキュリティ検査"]
   M["main"]
   R["release"]
 
@@ -52,7 +72,7 @@ Warnings name the worker and paths so the team can coordinate before pushing.
 
 The main session sends `repair_requested` when a candidate fails a check or
 needs changes to meet the task. The event names the responsible worker,
-candidate SHA, and reason. Once full CI passes and the same SHA reaches
+candidate SHA, and reason. Once both promotion checks pass and the SHA reaches
 `main`, the main session broadcasts `main_merged`.
 
 ### 日本語
@@ -64,7 +84,7 @@ candidate SHA, and reason. Once full CI passes and the same SHA reaches
 
 候補がテストを通らなかったり、変更内容が目的に合わなかったりすると、
 親セッションは担当者、候補 SHA、修正理由を `repair_requested` で通知します。
-完全 CI を通った SHA が `main` に入ったら、親が `main_merged` で全員に知らせます。
+完全 CI とセキュリティ検査を通った SHA が `main` に入ったら、親が `main_merged` で全員に知らせます。
 
 ## Try it / 実行手順
 
@@ -176,11 +196,11 @@ SSH 署名を使う場合は、各チェックアウトに `gpg.format=ssh`、
 
 Workers can request Fast CI explicitly. The scheduler checks `dev` every hour
 and dispatches Fast CI when the current SHA has no matching dispatch run yet.
-Full CI on the candidate remains the promotion gate.
+Full CI and promotion security remain the promotion gates.
 
 エージェントは必要なときに簡易 CI を起動できます。毎時のジョブは現在の
 `dev` SHA に対応する実行がまだない場合だけ起動します。昇格の条件は候補の
-完全 CI です。
+完全 CI とセキュリティ検査です。
 
 ```sh
 gh workflow run fast.yml --ref dev
@@ -217,6 +237,48 @@ SHA の完全 CI と `main` の更新前の SHA を確認します。
 `main_merged` に候補選択から昇格確認までの `batch_to_main_ms` が入ります。
 同じ SHA の Fast CI 実行があれば、GitHub がその実行を作成した時刻からの
 `dev_run_to_main_ms` も記録します。
+
+## Promotion security / 昇格前のセキュリティ検査
+
+After Full CI, the trusted workflow on `main` scans the exact candidate with
+Gitleaks and actionlint. For a squashed candidate, it also scans the pinned
+`dev` history. Secrets in scan logs are redacted. The orchestrator checks that
+the security run matches the candidate SHA and the corresponding Full CI run
+attempt before promotion.
+
+完全 CI の後で、`main` 側のワークフローが候補 SHA を Gitleaks と actionlint で
+検査します。squash した場合は元の `dev` 履歴も対象です。ログ上の秘密値は
+伏せます。親は昇格前に、検査が候補 SHA と完全 CI の実行試行に対応している
+ことを確認します。
+
+## Branch health and recovery / ブランチの健全性と復帰
+
+Collect the current remote heads and record their matching check results.
+For direct `main`, use the last passing SHA as the recovery reference as soon
+as a failure is confirmed. Revert the offending change with a new commit when
+that is the fastest safe recovery, then verify the new head before delivery.
+
+リモートの現在の SHA と、それに対応する検査結果を記録します。直 push の
+`main` で失敗を確認したら、最後に通った SHA を復帰の基準にします。原因の変更を
+打ち消すのが早ければ revert をコミットし、配信は新しい HEAD の検証後に行います。
+
+```sh
+node experiments/agent_health.mjs watch 60
+# From a second terminal using the same outbox / 同じ outbox を使う別端末
+node experiments/agent_health.mjs report 24 120
+```
+
+The report separates passing, failing, unchecked, and unobserved intervals.
+It carries each observation forward for at most the max-gap argument in
+seconds. Recovery is elapsed time from the first observed failure to the
+next passing check, with any still-open recovery shown separately. These
+are sampled branch health measurements. An unchecked `dev` SHA and a gap in
+observation have their own totals.
+
+レポートは正常・失敗・未検査・未観測の時間を分けます。観測値を引き継ぐ上限は
+第2引数の秒数です。復帰時間は最初に失敗を観測してから次の正常確認までで、
+復帰待ちの時間も別に表示します。任意 CI がまだ走っていない `dev` と観測の
+空白は別々に集計します。
 
 ## Live agent demo / 実エージェントでの実演
 
