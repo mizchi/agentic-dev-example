@@ -6,4 +6,4 @@ const options = { upper: args.includes('--upper'), json: args.includes('--json')
 const name = args.find(arg => !arg.startsWith('--')) ?? 'world';
 const greeting = `Hello, ${name}!`;
 
-console.log(formatGreeting(renderGreeting(greeting, options), options));
+console.log(renderGreeting(formatGreeting(greeting, options), options));
