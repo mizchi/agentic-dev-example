@@ -1,0 +1,14 @@
+{
+  "name": "agentic-dev-example",
+  "private": true,
+  "engines": {
+    "node": "24.x"
+  },
+  "scripts": {
+    "lint": "node --check src/cli.mjs && node --check src/format.mjs && node --check src/render.mjs",
+    "test:unit": "node --test \"test/unit/*.test.mjs\"",
+    "test:integration": "node --test \"test/integration/*.test.mjs\"",
+    "check:fast": "npm run lint && npm run test:unit",
+    "check:full": "npm run check:fast && npm run test:integration"
+  }
+}
