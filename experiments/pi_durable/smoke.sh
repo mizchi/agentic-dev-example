@@ -9,10 +9,11 @@ worker_image="$run-worker-image"
 server="$run-server"
 worker="$run-worker"
 replay="$run-replay"
+next_worker="$run-next"
 volume="$run-state"
 
 cleanup() {
-  docker rm -f "$worker" "$replay" "$server" >/dev/null 2>&1 || :
+  docker rm -f "$worker" "$replay" "$next_worker" "$server" >/dev/null 2>&1 || :
   docker network rm "$run" >/dev/null 2>&1 || :
   docker volume rm "$volume" >/dev/null 2>&1 || :
   docker image rm "$server_image" "$worker_image" >/dev/null 2>&1 || :
@@ -120,3 +121,24 @@ printf '%s\n' '{"op":"snapshot"}' |
   assert.equal(receipt.submission_id, expected.submission_id);
   console.log("PASS: the replacement worker reused the durable submission and published its receipt over SSH");
 ' "${first#STORED }"
+
+make_worker "$next_worker"
+repair_count=1
+while [ "$repair_count" -lt 21 ]; do
+  publish repair_requested
+  docker start -a "$next_worker" >/dev/null
+  repair_count=$((repair_count + 1))
+done
+printf '%s\n' '{"op":"snapshot"}' |
+  docker exec -i --user outbox "$server" outbox local /run/outbox |
+  node --input-type=module -e '
+    import assert from "node:assert/strict";
+    import { readFileSync } from "node:fs";
+    const { events } = JSON.parse(readFileSync(0, "utf8"));
+    const repairs = events.filter(event => event.actor === "main" && event.type === "repair_requested");
+    const receipts = events.filter(event => event.actor === "pi-worker" && event.type === "worker_received");
+    assert.equal(repairs.length, 21);
+    assert.deepEqual(receipts.map(receipt => receipt.event_id), repairs.map(repair => repair.id));
+    assert.equal(new Set(receipts.map(receipt => receipt.submission_id)).size, repairs.length);
+    console.log("PASS: all 21 repairs received one receipt each, with a distinct durable submission");
+  '

@@ -15,15 +15,16 @@ an entry to a Pi Durable conversation with the event ID as `requestId`.
 Pi Durable saves its SQLite database on a volume used only by the worker.
 The smoke test kills the worker before it sends a receipt, starts a replacement
 with the same volume, and asserts that replay reused the same submission ID
-with exactly one transcript entry. The replacement publishes a receipt over
-SSH, which the test checks in the original outbox.
+and the same transcript entry ID. The replacement publishes a receipt over
+SSH, which the test checks in the original outbox. The test then runs the
+worker for 20 more repairs against the same SQLite database and verifies
+one receipt and one distinct submission per repair.
 
-Pi Durable 1.9.1 runs with an empty model registry. The test covers durable
-inbound delivery and an interrupted acknowledgment. The acknowledgment is
-an independent SSH publish, so the experiment only checks the interruption
-point before that publish. A retry after an ambiguous publish result would
-need receiver-side deduplication by source event ID. No model credentials or
-GitHub access are needed at runtime.
+Pi Durable 1.9.1 runs with an empty model registry. The repair's event ID
+identifies the durable submission. On startup the worker reads its own
+receipts from the outbox and skips repairs it has already acknowledged. Run
+one worker at a time per actor. No model credentials or GitHub access are
+needed at runtime.
 
 The network and containers share no files. A remote execution environment can
 use the same protocol if it can reach an SSH endpoint and load a dedicated
@@ -40,7 +41,7 @@ npm run pi-worker -- team-outbox
 ```
 
 The launcher installs dependencies on first use and when the lockfile changes.
-It handles one targeted repair per run. The default actor is `pi-worker`.
+It handles one unacknowledged targeted repair per run. The default actor is `pi-worker`.
 Pass an actor after the SSH alias to use a different key identity. The SQLite
 file defaults to `$XDG_STATE_HOME/agentic-dev-example/<actor>.sqlite` or
 `~/.local/state/agentic-dev-example/<actor>.sqlite`. Set `PI_DURABLE_DB` to choose another path.
