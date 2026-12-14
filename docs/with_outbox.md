@@ -2,10 +2,47 @@
 
 [日本語](with_outbox_ja.md)
 
-Use the shared JSONL journal to announce file scopes, request repairs, and
-notify workers when an exact candidate reaches `main`. Run the examples
-from the repository root and use the same journal for the orchestrator
-and each worker. Follow the [signing and push rules](../AGENTS.md).
+This optional setup adds a shared JSONL journal to the
+[Git and GitHub Actions workflow](without_outbox.md). Run the examples from
+the repository root and use the same journal for the orchestrator and each
+worker. Follow the [signing and push rules](../AGENTS.md).
+
+## Shared outbox
+
+```mermaid
+flowchart TD
+  W["Workers"]
+  O["Shared JSONL outbox"]
+  H["Git hooks"]
+  D["dev · required Gitleaks + optional Fast CI"]
+  P["Orchestrator"]
+  C["Candidate · Full CI and security"]
+  M["main"]
+  R["release"]
+
+  W -->|"declare or release scope"| O
+  O -->|"scope and repair notices"| W
+  O -->|"active scopes"| H
+  H -->|"warn on overlap"| W
+  W -->|"direct push"| D
+  D -->|"batch changes"| P
+  P -->|"verify exact SHA"| C
+  C -->|"fails or needs revision"| P
+  P -->|"repair_requested"| O
+  C -->|"parent promotes verified SHA"| M
+  M -->|"main_merged by parent"| O
+  M -->|"release from verified SHA"| R
+```
+
+Each worker declares its files and directories in the shared outbox before
+editing. All subscribers can see the declaration. At commit time the Git hook
+compares staged paths and the worker's declared scope with active peer scopes.
+Warnings name the worker and paths so the team can coordinate before pushing.
+
+The main session sends `repair_requested` when a candidate fails a check or
+needs changes to meet the task. The event names the responsible worker,
+candidate SHA, and reason. Once both promotion checks pass and the SHA reaches
+`main`, the main session broadcasts `main_merged`.
 
 ## Try it
 
@@ -106,7 +143,9 @@ update the SSH forced commands to use the new binary.
 
 With GitHub CLI authenticated, the main session can pin the current `dev` SHA,
 inspect its Full CI result, and promote it after reviewing the candidate.
-Choose a new batch name when selecting a new candidate after a repair.
+Choose a new batch name when selecting a new candidate after a repair. Configure
+Git signing for the orchestrator and register its trusted fingerprint as
+`agent-signers.main.fingerprint`.
 
 ```sh
 # In the orchestrator checkout with the same AGENT_OUTBOX.
@@ -147,3 +186,21 @@ The worker stores its receipt state in SQLite. See the
 ```sh
 npm run pi-worker -- team-outbox
 ```
+
+## Branch health report
+
+Run the watcher and report from the same checkout or two terminals sharing the
+same absolute `AGENT_OUTBOX` path. Both use `health.jsonl` in that directory.
+
+```sh
+node experiments/agent_health.mjs watch 60
+# From a second terminal using the same outbox
+node experiments/agent_health.mjs report 24 120
+```
+
+The report separates passing, failing, unchecked, and unobserved intervals.
+It carries each observation forward for at most the max-gap argument in
+seconds. Recovery is elapsed time from the first observed failure to the
+next passing check, with any still-open recovery shown separately. These
+are sampled branch health measurements. An unchecked `dev` SHA and a gap in
+observation have their own totals.

@@ -2,7 +2,7 @@
 
 [English](without_outbox.md)
 
-Git と GitHub Actions で `dev → candidate → main` を回す例です。担当範囲の
+`dev → candidate → main` の基本手順では Git と GitHub Actions を使います。担当範囲の
 合意、修正依頼、昇格済み SHA の共有には、既存のチャットや Issue を使います。
 
 ## 作業内容を dev に push する
@@ -48,7 +48,9 @@ push した SHA とチェック結果を親に知らせます。担当範囲が�
 
 親のチェックアウトで GitHub CLI にログインし、最新の参照を取得します。
 昇格前の `main` と、候補に選んだ `dev` の SHA を記録し、未使用の候補ブランチ名を
-選びます。この例では、署名済みの履歴を fast-forward で昇格します。
+選びます。fast-forward で昇格するには、記録した `main` が選んだ `dev` SHA の
+祖先である必要があります。squash 後に履歴が分岐している場合はバッチ手順を使います。
+[squash に対応する昇格手順](with_outbox_ja.md#バッチの昇格)
 
 ```sh
 git fetch origin

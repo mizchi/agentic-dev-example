@@ -2,7 +2,7 @@
 
 [日本語](without_outbox_ja.md)
 
-Use Git and GitHub Actions for `dev → candidate → main`. Agree on each worker's
+The standard `dev → candidate → main` workflow uses Git and GitHub Actions. Agree on each worker's
 file scope before editing in the team's existing chat or issue. Use that same
 channel for repair requests and promotion notices.
 
@@ -48,7 +48,9 @@ scope overlap in its chosen channel. See [Git's explicit lease semantics](https:
 
 In the orchestrator checkout, authenticate GitHub CLI and fetch the current
 refs. Record the starting `main` SHA and the selected `dev` SHA. Choose a fresh
-candidate branch name. This example promotes the signed history as a fast-forward.
+candidate branch name. The fast-forward path requires the recorded `main` SHA
+to be an ancestor of the selected `dev` SHA. If the histories have diverged
+after task squashing, use the batch procedure. [Squash-aware promotion](with_outbox.md#promote-a-batch)
 
 ```sh
 git fetch origin

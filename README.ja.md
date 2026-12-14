@@ -11,9 +11,9 @@
 
 [エージェント向け規約](AGENTS.md) · [実演記事](article.md)
 
-- [運用例](docs/README_ja.md)
-- [outbox を使う例](docs/with_outbox_ja.md)
-- [outbox を使わない例](docs/without_outbox_ja.md)
+まずは [Git と GitHub Actions の手順](docs/without_outbox_ja.md)を使い、
+既存のチャットや Issue で連携します。通知は [任意の outbox 設定](#任意の-outbox)で
+自動化できます。[運用例の一覧](docs/README_ja.md)
 
 ## 運用パターン
 
@@ -31,43 +31,36 @@
 | `production` | 検証済み SHA の Web アプリ本番配信 |
 | `release/hotfix-*` | 対象リリースから緊急修正を切り、修正を `main` にも反映 |
 
-## 共有 outbox
+## 作業の流れ
 
 ```mermaid
 flowchart TD
   W["子エージェント"]
-  O["共有 JSONL outbox"]
-  H["担当範囲・署名のフック"]
+  T["チームのチャットや Issue"]
   D["dev · Gitleaks 必須・簡易 CI 任意"]
   P["親セッション"]
   C["候補の完全 CI とセキュリティ検査"]
   M["main"]
   R["リリースブランチ"]
 
-  W -->|"作業範囲を宣言・解放"| O
-  O -->|"範囲と修正依頼を通知"| W
-  O -->|"有効な宣言"| H
-  H -->|"重複を警告"| W
-  W -->|"直 push"| D
+  W -->|"担当範囲と push 済み SHA を共有"| T
+  T -->|"担当範囲の更新と修正依頼"| W
+  W -->|"署名付きコミットを push"| D
   D -->|"変更をまとめる"| P
   P -->|"候補 SHA を検証"| C
-  C -->|"失敗・要修正"| P
-  P -->|"修正を依頼"| O
-  C -->|"親が検証済み SHA を昇格"| M
-  M -->|"親が昇格済み SHA を通知"| O
+  C -->|"検査の失敗を通知"| P
+  P -->|"修正依頼と昇格結果を共有"| T
+  C -->|"検証済み SHA を昇格"| M
   M -->|"検証済み SHA から切り出し"| R
 ```
 
-各子エージェントは、編集前に担当ファイルとディレクトリを共有 outbox に
-宣言します。購読中の全員に通知が届きます。Git フックはコミット直前に、
-ステージ済みのパスと自分の宣言を、ほかのエージェントの有効な宣言と
-照合します。重複していれば相手とパスを警告し、push 前の調整に使えます。
-
-候補がテストを通らなかったり、変更内容が目的に合わなかったりすると、
-親セッションは担当者、候補 SHA、修正理由を `repair_requested` で通知します。
-完全 CI とセキュリティ検査を通った SHA が `main` に入ったら、親が `main_merged` で全員に知らせます。
+編集前に担当範囲を確認し、push した SHA をチームの連絡先で共有します。
+候補に修正が必要な場合、親は候補 SHA、修正内容、取得できる場合は検査 URL を
+共有します。昇格後は検証済みの `main` の SHA と検査結果を伝えます。
 
 ## 実行手順
+
+Node.js 24 と npm で CLI と簡易チェックを実行します。
 
 ```sh
 npm run check:fast
@@ -76,31 +69,22 @@ node src/cli.mjs --upper --json Ada
 
 CLI の出力は `{"greeting":"HELLO, ADA!"}` です。
 
-### リモート worker
-
-1コマンドでの起動、SSH 鍵、exe.dev の設定は
-[リモート worker の手順](docs/with_outbox_ja.md#リモート-worker)を参照してください。
-
 ## タスク単位の署名付き履歴
 
-エージェントは `dev` に直 push します。コミットフックが環境変数から
-`Agent-Id` と `Task-Id` を補い、push 前のフックが担当者の署名を照合します。
-作業用チェックアウトで Git の署名を設定し、検証側には各担当者と親の
-信頼する指紋を設定します。
+作業用コミットに署名し、`Agent-Id` と `Task-Id` のトレーラーを付けます。
+push 前のフックは、担当者に設定された鍵の指紋と署名を照合します。各チェックアウトで
+Git の署名を設定し、検証側には信頼する鍵の指紋を登録します。
+[コミット手順](docs/without_outbox_ja.md#作業内容を-dev-に-push-する)
 
 ```sh
 git config --local agent-signers.formatter.fingerprint "$formatter_fingerprint"
 git config --local commit.gpgSign true
-git commit -S -m 'feat: support uppercase greetings'
-anchor=$(git rev-parse HEAD)
-# 先に同じタスクの追加変更をステージする
-git commit -S --fixup="$anchor"
 ```
 
 SSH 署名を使う場合は、各チェックアウトに `gpg.format=ssh`、
-`user.signingKey`、`gpg.ssh.allowedSignersFile` を設定します。親の鍵は
-`agent-signers.main.fingerprint` で照合します。署名付きの昇格は
-`stage-squash` を使い、各タスクに固有の件名の起点コミットを1つ用意します。
+`user.signingKey`、`gpg.ssh.allowedSignersFile` を設定します。タスクごとに固有の
+件名の起点コミットを用意し、追加変更は同じトレーラーを付けた署名付きの
+`--fixup=<anchor>` コミットにします。
 
 ## dev の検査
 
@@ -120,8 +104,9 @@ gh workflow run fast.yml --ref dev
 
 ## バッチの昇格
 
-[outbox を使う昇格手順](docs/with_outbox_ja.md#バッチの昇格)と
-[GitHub で確認して手動で昇格する手順](docs/without_outbox_ja.md#検証済みの候補を昇格する)を用意しています。
+固定した候補 SHA を push し、その SHA に対応する GitHub Actions の検査が
+両方通ったことを確認してから昇格します。
+[手動の昇格手順](docs/without_outbox_ja.md#検証済みの候補を昇格する)
 
 ## 昇格前のセキュリティ検査
 
@@ -136,17 +121,13 @@ gh workflow run fast.yml --ref dev
 `main` で失敗を確認したら、最後に通った SHA を復帰の基準にします。原因の変更を
 打ち消すのが早ければ revert をコミットし、配信は新しい HEAD の検証後に行います。
 
-```sh
-node experiments/agent_health.mjs watch 60
-# 同じ outbox を使う別端末
-node experiments/agent_health.mjs report 24 120
-```
+観測を自動化する場合は [ブランチの健全性レポート](docs/with_outbox_ja.md#ブランチの健全性レポート)を使えます。
 
-レポートは正常・失敗・未検査・未観測の時間を分けます。観測値を引き継ぐ上限は
-第2引数の秒数です。復帰時間は最初に失敗を観測してから次の正常確認までで、
-復帰待ちの時間も別に表示します。任意 CI がまだ走っていない `dev` と観測の
-空白は別々に集計します。
+## 任意の outbox
 
-## 実エージェントでの実演
+共有 JSONL outbox を導入すると、担当範囲の変更、修正依頼、昇格済み SHA の通知を
+自動化できます。コミットフックによる範囲の重複警告や、バッチコマンドによる
+squash と昇格も使えます。[outbox の導入手順](docs/with_outbox_ja.md)
 
-[Codex と Claude Code の実演手順](docs/with_outbox_ja.md#実エージェントでの実演)を参照してください。
+- [SSH 経由のリモート worker](docs/with_outbox_ja.md#リモート-worker)
+- [Codex と Claude Code の実演](docs/with_outbox_ja.md#実エージェントでの実演)

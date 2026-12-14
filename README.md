@@ -11,9 +11,9 @@ preserves the direct-push, promotion, and shared-outbox demo.
 
 [Agent instructions](AGENTS.md) · [Walkthrough (Japanese)](article.md)
 
-- [Workflow examples](docs/README.md)
-- [With outbox](docs/with_outbox.md)
-- [Without outbox](docs/without_outbox.md)
+Start with the [Git and GitHub Actions guide](docs/without_outbox.md), using
+your team’s chat or issues for coordination. [Optional outbox setup](#optional-outbox)
+automates those notifications. [Workflow examples](docs/README.md)
 
 ## Operating patterns
 
@@ -32,44 +32,37 @@ environment.
 | `production` | Web application deployment from a verified `main` SHA |
 | `release/hotfix-*` | Urgent patch cut from the affected release baseline, with the fix propagated to `main` |
 
-## Shared outbox
+## Workflow
 
 ```mermaid
 flowchart TD
   W["Workers"]
-  O["Shared JSONL outbox"]
-  H["Git hooks"]
+  T["Team chat or issue"]
   D["dev · required Gitleaks + optional Fast CI"]
   P["Orchestrator"]
   C["Candidate · Full CI and security"]
   M["main"]
   R["release"]
 
-  W -->|"declare or release scope"| O
-  O -->|"scope and repair notices"| W
-  O -->|"active scopes"| H
-  H -->|"warn on overlap"| W
-  W -->|"direct push"| D
+  W -->|"share scope and pushed SHA"| T
+  T -->|"scope updates and repair requests"| W
+  W -->|"push signed commits"| D
   D -->|"batch changes"| P
   P -->|"verify exact SHA"| C
-  C -->|"fails or needs revision"| P
-  P -->|"repair_requested"| O
-  C -->|"parent promotes verified SHA"| M
-  M -->|"main_merged by parent"| O
-  M -->|"release from verified SHA"| R
+  C -->|"failed checks"| P
+  P -->|"request repairs or report promotion"| T
+  C -->|"promote verified SHA"| M
+  M -->|"cut from verified SHA"| R
 ```
 
-Each worker declares its files and directories in the shared outbox before
-editing. All subscribers can see the declaration. At commit time the Git hook
-compares staged paths and the worker's declared scope with active peer scopes.
-Warnings name the worker and paths so the team can coordinate before pushing.
-
-The main session sends `repair_requested` when a candidate fails a check or
-needs changes to meet the task. The event names the responsible worker,
-candidate SHA, and reason. Once both promotion checks pass and the SHA reaches
-`main`, the main session broadcasts `main_merged`.
+Agree on file scopes before editing and report each pushed SHA in the team
+channel. If a candidate needs repair, the orchestrator shares the candidate
+SHA, the requested fix, and the check URL when available. After promotion,
+the orchestrator shares the verified `main` SHA and check results.
 
 ## Try it
+
+Run the CLI and fast checks with Node.js 24 and npm.
 
 ```sh
 npm run check:fast
@@ -78,32 +71,22 @@ node src/cli.mjs --upper --json Ada
 
 The CLI prints `{"greeting":"HELLO, ADA!"}`.
 
-### Remote workers
-
-See the [remote worker setup](docs/with_outbox.md#remote-workers)
-for the one-command launcher, SSH keys, and exe.dev setup.
-
 ## Signed task history
 
-Workers push straight to `dev`. The commit hook fills in `Agent-Id` and
-`Task-Id` from the environment. The pre-push hook checks that the new commits
-carry a valid signature from that worker's trusted fingerprint. Configure
-Git commit signing in each checkout and configure the trusted worker and
-orchestrator fingerprints where you verify them.
+Sign each worker commit and include the `Agent-Id` and `Task-Id` trailers.
+The pre-push hook checks the outgoing commits against the worker's configured
+fingerprint. Configure Git commit signing in each checkout and configure the
+trusted fingerprints where you verify signatures. [Worker commit example](docs/without_outbox.md#publish-a-worker-change)
 
 ```sh
 git config --local agent-signers.formatter.fingerprint "$formatter_fingerprint"
 git config --local commit.gpgSign true
-git commit -S -m 'feat: support uppercase greetings'
-anchor=$(git rev-parse HEAD)
-# Stage a follow-up for the same task first.
-git commit -S --fixup="$anchor"
 ```
 
 For SSH signing, set `gpg.format=ssh`, `user.signingKey`, and
-`gpg.ssh.allowedSignersFile` in the relevant checkouts. Configure
-`agent-signers.main.fingerprint` for the orchestrator. The signed promotion
-path uses `stage-squash` with one uniquely titled anchor per task in a batch.
+`gpg.ssh.allowedSignersFile` in the relevant checkouts. Give each task an
+anchor commit with a unique subject. For follow-ups, use a signed
+`--fixup=<anchor>` commit with the same task trailers.
 
 ## Dev checks
 
@@ -123,8 +106,8 @@ gh workflow run fast.yml --ref dev
 
 ## Promote a batch
 
-Follow the [outbox batch commands](docs/with_outbox.md#promote-a-batch)
-or the [manual GitHub checks](docs/without_outbox.md#promote-the-verified-candidate).
+Publish a fixed candidate SHA and verify both matching runs in GitHub Actions
+before promoting it. [Manual promotion steps](docs/without_outbox.md#promote-the-verified-candidate)
 
 ## Promotion security
 
@@ -141,19 +124,13 @@ For direct `main`, use the last passing SHA as the recovery reference as soon
 as a failure is confirmed. Revert the offending change with a new commit when
 that is the fastest safe recovery, then verify the new head before delivery.
 
-```sh
-node experiments/agent_health.mjs watch 60
-# From a second terminal using the same outbox
-node experiments/agent_health.mjs report 24 120
-```
+For automated sampling, see the [branch health report](docs/with_outbox.md#branch-health-report).
 
-The report separates passing, failing, unchecked, and unobserved intervals.
-It carries each observation forward for at most the max-gap argument in
-seconds. Recovery is elapsed time from the first observed failure to the
-next passing check, with any still-open recovery shown separately. These
-are sampled branch health measurements. An unchecked `dev` SHA and a gap in
-observation have their own totals.
+## Optional outbox
 
-## Live agent demo
+Use the shared JSONL outbox to deliver scope changes, repair requests, and
+promoted SHAs. It also lets commit hooks warn about overlap and the orchestrator
+squash and promote verified batches with the batch command. [Outbox setup](docs/with_outbox.md)
 
-See the [Codex and Claude Code relay](docs/with_outbox.md#live-agent-demo).
+- [Remote workers over SSH](docs/with_outbox.md#remote-workers)
+- [Codex and Claude Code relay](docs/with_outbox.md#live-agent-demo)
